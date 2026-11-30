@@ -5,17 +5,18 @@ import Extra from "@/models/Extra";
 import { calculatePackagePrice } from "@/lib/catalogue-pricing";
 import type { Types } from "mongoose";
 import { defaultCatalogueImage } from "@/lib/brand";
+import { normalizeServiceImages, type ServiceImage } from "@/lib/service-images";
 
 const catalogueImage = (image?: string) => image && image !== "/images/hero.jpg" ? image : defaultCatalogueImage;
 
-type ServiceRow = { _id: Types.ObjectId; name: string; description?: string; fullDescription?: string; image?: string; price?: number; priceConfirmed?: boolean; category?: string; displayOrder?: number };
+type ServiceRow = { _id: Types.ObjectId; name: string; description?: string; fullDescription?: string; image?: string; images?: ServiceImage[]; price?: number; priceConfirmed?: boolean; category?: string; displayOrder?: number };
 type PackageRow = { _id: Types.ObjectId; name: string; description?: string; image?: string; serviceIds: Types.ObjectId[]; displayOrder?: number };
 
 export async function GET() {
   try {
     await connectDb();
     const [services, packages, extras] = await Promise.all([
-      Service.find({ active: true }).select("name description fullDescription image price priceConfirmed priceLabel minimumPrice maximumPrice classification category displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
+      Service.find({ active: true }).select("name description fullDescription image images price priceConfirmed priceLabel minimumPrice maximumPrice classification category displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
       ServicePackage.find({ active: true }).sort({ displayOrder: 1, name: 1 }).lean(),
       Extra.find({ active: true }).select("key name description unitPrice method displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
     ]);
@@ -35,7 +36,17 @@ export async function GET() {
         displayOrder: item.displayOrder,
       }];
     });
-    return Response.json({ services: serviceRows.map((item) => ({ ...item, _id: String(item._id), image: catalogueImage(item.image), isPackage: false })), packages: packageOptions, extras: extras.map((item) => ({ ...item, _id: String(item._id) })) });
+    return Response.json({ services: serviceRows.map((item) => {
+      const images = normalizeServiceImages(item);
+      const primary = images.find((image) => image.isPrimary)!;
+      return {
+        ...item,
+        _id: String(item._id),
+        image: catalogueImage(primary.url),
+        images: images.map(({ id, url, alt, isPrimary, displayOrder }) => ({ id, url: catalogueImage(url), alt, isPrimary, displayOrder })),
+        isPackage: false,
+      };
+    }), packages: packageOptions, extras: extras.map((item) => ({ ...item, _id: String(item._id) })) });
   } catch {
     return Response.json({ error: "Services are temporarily unavailable." }, { status: 503 });
   }

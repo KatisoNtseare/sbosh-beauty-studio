@@ -37,7 +37,7 @@ import { POST as submitBooking } from "@/app/api/bookings/route";
 import { PATCH as updateBooking } from "@/app/api/admin/bookings/[id]/route";
 import { POST as createService, PATCH as updateService } from "@/app/api/admin/services/route";
 import { DELETE as removeServiceImage, POST as uploadServiceImage } from "@/app/api/admin/services/[id]/image/route";
-import { defaultCatalogueImage } from "@/lib/brand";
+import { DELETE as removeServiceGalleryImage, PATCH as updateServiceGallery, POST as uploadServiceGalleryImage } from "@/app/api/admin/services/[id]/images/route";
 import { GET as getPublicServices } from "@/app/api/services/route";
 import { GET as getAdminBookings } from "@/app/api/admin/bookings/route";
 import { GET as getAdminAvailability, PUT as updateAvailability } from "@/app/api/admin/availability/route";
@@ -583,6 +583,8 @@ describe("MongoDB booking and reservation integration", () => {
     const serviceId = created._id as string;
     cleanupServiceIds.push(new mongoose.Types.ObjectId(serviceId));
     expect(created).not.toHaveProperty("durationMinutes");
+    expect(created.images).toHaveLength(1);
+    expect(created.images[0]).toMatchObject({ isPrimary: true, displayOrder: 0 });
     const updatedResponse = await updateService(new Request("http://localhost/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ _id: serviceId, name, category: "Nail care", description: "Updated description", price: 95, priceConfirmed: true, displayOrder: 12, active: true }) }));
     expect(updatedResponse.status).toBe(200);
     expect((await updatedResponse.json()).service._id).toBe(serviceId);
@@ -643,6 +645,15 @@ describe("MongoDB booking and reservation integration", () => {
       expect((await Service.findById(service._id))?.image).toBe(saved.image);
 
       cloudinaryRequest.mockClear();
+      cloudinaryRequest.mockImplementationOnce(async () => Response.json(null)).mockImplementationOnce(async () => Response.json({ result: "ok" }));
+      const invalidShape = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      expect(invalidShape.status).toBe(502);
+      expect((await invalidShape.json()).error).toMatch(/uploaded image could not be verified/);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
+      expect((await Service.findById(service._id))?.image).toBe(saved.image);
+
+      cloudinaryRequest.mockClear();
       const mismatchedPublicId = "SboshsNailStudio/Services/00000000-0000-0000-0000-000000000002";
       cloudinaryRequest.mockImplementationOnce(async (_input, init) => {
         const publicId = String((init?.body as FormData).get("public_id"));
@@ -652,7 +663,7 @@ describe("MongoDB booking and reservation integration", () => {
       expect(wrongPublicId.status).toBe(502);
       expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
       expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
-      expect((cloudinaryRequest.mock.calls[1][1]?.body as FormData).get("public_id")).toBe(mismatchedPublicId);
+      expect((cloudinaryRequest.mock.calls[1][1]?.body as FormData).get("public_id")).toBe((cloudinaryRequest.mock.calls[0][1]?.body as FormData).get("public_id"));
 
       cloudinaryRequest.mockClear();
       cloudinaryRequest.mockImplementationOnce(async (_input, init) => {
@@ -668,13 +679,10 @@ describe("MongoDB booking and reservation integration", () => {
       expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
       expect((await Service.findById(service._id))?.image).toBe(saved.image);
 
-      const oldPublicId = "SboshsNailStudio/Services/00000000-0000-0000-0000-000000000001";
-      await Service.updateOne({ _id: service._id }, { $set: { imagePublicId: oldPublicId } });
-      let oldImageRemovedAfterReplacementWasSaved = false;
+      const previousPrimaryId = saved.imagePublicId as string;
       cloudinaryRequest.mockClear();
       cloudinaryRequest.mockImplementation(async (input, init) => {
         if (String(input).endsWith("/image/destroy")) {
-          oldImageRemovedAfterReplacementWasSaved = (await Service.findById(service._id))?.imagePublicId !== oldPublicId;
           return Response.json({ result: "error" });
         }
         const publicId = String((init?.body as FormData).get("public_id"));
@@ -682,16 +690,132 @@ describe("MongoDB booking and reservation integration", () => {
       });
       const replacement = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
       expect(replacement.status).toBe(200);
-      expect((await replacement.json()).warning).toMatch(/previous Cloudinary image could not be removed/);
-      expect(oldImageRemovedAfterReplacementWasSaved).toBe(true);
-      expect((await Service.findById(service._id))?.imagePublicId).not.toBe(oldPublicId);
+      const replacementData = (await replacement.json()).service;
+      expect(replacementData.images).toHaveLength(2);
+      expect(replacementData.images.some((image: { publicId: string }) => image.publicId === previousPrimaryId)).toBe(true);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(1);
 
       cloudinaryRequest.mockClear();
       cloudinaryRequest.mockResolvedValueOnce(Response.json({ result: "ok" }));
       const removed = await removeServiceImage(new Request(`http://localhost/api/admin/services/${service.id}/image`, { method: "DELETE" }), { params: Promise.resolve({ id: service.id }) });
       expect(removed.status).toBe(200);
-      expect((await removed.json()).service).toMatchObject({ image: defaultCatalogueImage, imagePublicId: "" });
-      expect((await Service.findById(service._id))?.image).toBe(defaultCatalogueImage);
+      const removedResult = await removed.json();
+      expect(removedResult.service.imagePublicId).toBe(previousPrimaryId);
+      expect(removedResult.service.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+      expect((await Service.findById(service._id))?.imagePublicId).toBe(previousPrimaryId);
+    } finally {
+      cloudinaryRequest.mockRestore();
+    }
+  });
+
+  it("manages independent service gallery images and returns primary-first public data", async () => {
+    sessionState.value = createAdminSessionValue();
+    const galleryService = await Service.create({ name: `Gallery service ${testRunId}`, category: "Nail care" });
+    cleanupServiceIds.push(galleryService._id);
+    const legacyService = await Service.create({
+      name: `Legacy image service ${testRunId}`,
+      category: "Nail care",
+      image: "https://res.cloudinary.com/integration-cloud/image/upload/legacy.jpg",
+      imagePublicId: "legacy-service-image",
+    });
+    cleanupServiceIds.push(legacyService._id);
+    await Service.updateOne({ _id: legacyService._id }, { $unset: { images: 1 } });
+
+    let cleanupResult = "ok";
+    const cloudinaryRequest = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/image/destroy")) {
+        const form = init?.body;
+        const publicId = form instanceof FormData ? String(form.get("public_id")) : "";
+        const serviceAfterRemoval = await Service.findById(galleryService._id).lean();
+        const stillExists = Array.isArray(serviceAfterRemoval?.images) && serviceAfterRemoval.images.some((image: { publicId: string }) => image.publicId === publicId);
+        expect(stillExists).toBe(false);
+        return Response.json({ result: cleanupResult });
+      }
+      const form = init?.body;
+      const publicId = form instanceof FormData ? String(form.get("public_id")) : "";
+      return Response.json({
+        secure_url: `https://res.cloudinary.com/integration-cloud/image/upload/${publicId}`,
+        public_id: publicId,
+      });
+    });
+
+    const makeUploadRequest = (name: string) => {
+      const form = new FormData();
+      form.set("file", new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], name, { type: "image/jpeg" }));
+      return new Request(`http://localhost/api/admin/services/${galleryService.id}/images`, { method: "POST", body: form });
+    };
+    const upload = (name: string) => uploadServiceGalleryImage(makeUploadRequest(name), { params: Promise.resolve({ id: galleryService.id }) });
+    const updateOrder = (body: Record<string, unknown>) => updateServiceGallery(new Request(`http://localhost/api/admin/services/${galleryService.id}/images`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }), { params: Promise.resolve({ id: galleryService.id }) });
+
+    try {
+      const saveFailure = vi.spyOn(Service.prototype, "save").mockRejectedValueOnce(new Error("Database write failed."));
+      const failedSave = await upload("failed-database-save.jpg");
+      saveFailure.mockRestore();
+      expect(failedSave.status).toBe(503);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
+
+      cloudinaryRequest.mockClear();
+      const firstUpload = await upload("first.jpg");
+      expect(firstUpload.status).toBe(201);
+      const firstService = (await firstUpload.json()).service;
+      expect(firstService.images).toHaveLength(1);
+      expect(firstService.images[0].isPrimary).toBe(true);
+      const firstPrimaryId = firstService.images[0].id;
+
+      await upload("second.jpg");
+      const thirdService = (await (await upload("third.jpg")).json()).service;
+      const galleryIds = thirdService.images.filter((image: { isPrimary: boolean }) => !image.isPrimary).map((image: { id: string }) => image.id);
+      expect(thirdService.images).toHaveLength(3);
+      expect(thirdService.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+
+      const invalidOrder = await updateOrder({ action: "order", images: galleryIds.map((id: string) => ({ id, displayOrder: 1 })) });
+      expect(invalidOrder.status).toBe(400);
+
+      const orderedResponse = await updateOrder({ action: "order", images: [
+        { id: galleryIds[0], displayOrder: 2 },
+        { id: galleryIds[1], displayOrder: 1 },
+      ] });
+      expect(orderedResponse.status).toBe(200);
+      const orderedService = (await orderedResponse.json()).service;
+      expect(orderedService.images.filter((image: { isPrimary: boolean }) => !image.isPrimary).map((image: { id: string }) => image.id)).toEqual([galleryIds[1], galleryIds[0]]);
+
+      const promotedResponse = await updateOrder({ action: "promote", imageId: galleryIds[0] });
+      expect(promotedResponse.status).toBe(200);
+      const promoted = (await promotedResponse.json()).service;
+      expect(promoted.images.find((image: { isPrimary: boolean }) => image.isPrimary).id).toBe(galleryIds[0]);
+      expect(promoted.images.some((image: { id: string }) => image.id === firstPrimaryId)).toBe(true);
+      expect(promoted.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+
+      const publicCatalogue = await (await getPublicServices()).json();
+      const publicGalleryService = publicCatalogue.services.find((item: { _id: string }) => item._id === galleryService.id);
+      expect(publicGalleryService.image).toBe(promoted.image);
+      expect(publicGalleryService.images.map((image: { id: string }) => image.id)).toEqual(promoted.images.map((image: { id: string }) => image.id));
+      expect(publicGalleryService.images[0]).toMatchObject({ isPrimary: true, displayOrder: 0 });
+      const publicLegacyService = publicCatalogue.services.find((item: { _id: string }) => item._id === legacyService.id);
+      expect(publicLegacyService.image).toBe("https://res.cloudinary.com/integration-cloud/image/upload/legacy.jpg");
+      expect(publicLegacyService.images).toHaveLength(1);
+      expect(publicLegacyService.images[0]).toMatchObject({ isPrimary: true, displayOrder: 0 });
+
+      const extraId = promoted.images.find((image: { id: string; isPrimary: boolean }) => !image.isPrimary && image.id !== firstPrimaryId).id;
+      cleanupResult = "error";
+      const removeExtra = await removeServiceGalleryImage(new Request(`http://localhost/api/admin/services/${galleryService.id}/images?imageId=${extraId}`, { method: "DELETE" }), { params: Promise.resolve({ id: galleryService.id }) });
+      expect(removeExtra.status).toBe(200);
+      const removeExtraData = await removeExtra.json();
+      expect(removeExtraData.service.images.some((image: { id: string }) => image.id === extraId)).toBe(false);
+      expect(removeExtraData.warning).toMatch(/Cloudinary asset could not be deleted/);
+
+      const promotedImageId = promoted.images.find((image: { isPrimary: boolean }) => image.isPrimary).id;
+      cleanupResult = "ok";
+      const removePrimary = await removeServiceGalleryImage(new Request(`http://localhost/api/admin/services/${galleryService.id}/images?imageId=${promotedImageId}`, { method: "DELETE" }), { params: Promise.resolve({ id: galleryService.id }) });
+      expect(removePrimary.status).toBe(200);
+      const afterRemoval = (await removePrimary.json()).service;
+      expect(afterRemoval.images.find((image: { isPrimary: boolean }) => image.isPrimary).id).toBe(firstPrimaryId);
+      expect(afterRemoval.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
     } finally {
       cloudinaryRequest.mockRestore();
     }
