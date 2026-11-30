@@ -10,6 +10,7 @@ import type { IconType } from "react-icons";
 import { businessProfile, defaultCatalogueImage } from "@/lib/brand";
 import { calculateBookingStats } from "@/lib/admin-stats";
 import AdminModal from "@/components/admin/AdminModal";
+import { isDefaultServiceImage, type ServiceImage } from "@/lib/service-images";
 
 type Booking = {
   _id: string; reference: string; customer: { name: string; phone?: string; email?: string };
@@ -25,7 +26,7 @@ type Day = { weekday: number; enabled: boolean; periods: Period[] };
 type TimeBlock = { start: string; end: string };
 type BlockedPeriod = TimeBlock & { date: string };
 type AdminExtra = { _id: string; key: string; name: string; description: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN"; displayOrder: number; active: boolean };
-type AdminService = { _id: string; name: string; description: string; fullDescription: string; image: string; imagePublicId: string; priceLabel: string; price?: number; priceConfirmed: boolean; minimumPrice?: number; maximumPrice?: number; classification: "LASHES" | "NAILS" | "TOES" | "GENERAL"; category: string; displayOrder: number; active: boolean };
+type AdminService = { _id: string; name: string; description: string; fullDescription: string; image: string; imagePublicId: string; images: ServiceImage[]; priceLabel: string; price?: number; priceConfirmed: boolean; minimumPrice?: number; maximumPrice?: number; classification: "LASHES" | "NAILS" | "TOES" | "GENERAL"; category: string; displayOrder: number; active: boolean };
 type AdminPackage = { _id: string; name: string; description: string; serviceIds: string[]; displayOrder: number; active: boolean };
 
 const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -37,7 +38,7 @@ const primaryBtn = "min-h-11 rounded-xl bg-strong-pink px-5 text-sm font-semibol
 const secondaryBtn = "min-h-11 rounded-xl border border-soft-border bg-surface px-4 text-sm font-medium text-deep-berry transition-colors hover:bg-pale-blush";
 const blankPeriod = (): Period => ({ open: "09:00", close: "17:30" });
 const blankWeekly = (): Day[] => dayNames.map((_, weekday) => ({ weekday, enabled: true, periods: [blankPeriod()] }));
-const blankService = (): Omit<AdminService, "_id"> => ({ name: "", description: "", fullDescription: "", image: defaultCatalogueImage, imagePublicId: "", priceLabel: "", category: "Acrylic Nail Sets", classification: "NAILS", priceConfirmed: false, displayOrder: 0, active: true });
+const blankService = (): Omit<AdminService, "_id"> => ({ name: "", description: "", fullDescription: "", image: defaultCatalogueImage, imagePublicId: "", images: [], priceLabel: "", category: "Acrylic Nail Sets", classification: "NAILS", priceConfirmed: false, displayOrder: 0, active: true });
 const blankExtra = (): Omit<AdminExtra, "_id"> => ({ key: "", name: "", description: "", unitPrice: 1, method: "PER_NAIL", displayOrder: 0, active: true });
 const sidebarChangeEvent = "sbosh-admin-sidebar-change";
 
@@ -463,10 +464,9 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
   const [creating, setCreating] = useState(false);
   const [editingService, setEditingService] = useState<AdminService | null>(null);
   const [serviceDraft, setServiceDraft] = useState<AdminService | null>(null);
-  const [editImage, setEditImage] = useState<File | null>(null);
+  const [galleryOrderDraft, setGalleryOrderDraft] = useState<Array<{ id: string; displayOrder: number }>>([]);
   const [saving, setSaving] = useState(false);
-  const [uploadingImage, setUploadingImage] = useState(false);
-  const [removingImage, setRemovingImage] = useState(false);
+  const [galleryOperation, setGalleryOperation] = useState<"upload" | "order" | "promote" | "remove" | null>(null);
   const [deletingService, setDeletingService] = useState<AdminService | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [search, setSearch] = useState("");
@@ -519,7 +519,14 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
   function openService(item: AdminService) {
     setEditingService(item);
     setServiceDraft({ ...item });
-    setEditImage(null);
+    setGalleryOrderDraft((item.images ?? []).filter((image) => !image.isPrimary).map(({ id, displayOrder }) => ({ id, displayOrder })));
+  }
+
+  function applyImageService(updated: Pick<AdminService, "_id" | "image" | "imagePublicId" | "images">) {
+    setEditingService((current) => current ? { ...current, ...updated } : current);
+    setServiceDraft((current) => current ? { ...current, ...updated } : current);
+    setServices((current) => current.map((item) => item._id === updated._id ? { ...item, ...updated } : item));
+    setGalleryOrderDraft(updated.images.filter((image) => !image.isPrimary).map(({ id, displayOrder }) => ({ id, displayOrder })));
   }
 
   async function saveService(event: React.FormEvent<HTMLFormElement>) {
@@ -535,7 +542,7 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
       setServices((current) => current.map((item) => item._id === _id ? updated : item));
       setEditingService(null);
       setServiceDraft(null);
-      setEditImage(null);
+      setGalleryOrderDraft([]);
       onMessage("Service saved.");
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : "Service could not be saved.");
@@ -545,44 +552,94 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
     }
   }
 
-  async function uploadEditImage(file?: File) {
-    if (!editingService || !file || imageLock.current || serviceLock.current) return;
+  async function uploadGalleryImages(files: File[]) {
+    if (!editingService || !files.length || imageLock.current || serviceLock.current) return;
     imageLock.current = true;
-    setUploadingImage(true);
+    setGalleryOperation("upload");
     onError("");
+    let uploadedCount = 0;
+    let failure: unknown;
     try {
-      const data = await uploadImage(editingService._id, file);
-      const updated = { ...editingService, ...data.service } as AdminService;
-      setEditingService(updated);
-      setServiceDraft((current) => current ? { ...current, ...data.service } : current);
-      setServices((current) => current.map((item) => item._id === updated._id ? updated : item));
-      setEditImage(null);
-      onMessage(data.warning ? `Image updated. ${data.warning}` : "Service image updated.");
-    } catch (reason) {
-      onError(reason instanceof Error ? reason.message : "Image could not be uploaded.");
+      for (const file of files) {
+        const form = new FormData();
+        form.set("file", file);
+        try {
+          const data = await responseData(await fetch(`/api/admin/services/${editingService._id}/images`, { method: "POST", body: form }));
+          applyImageService(data.service as Pick<AdminService, "_id" | "image" | "imagePublicId" | "images">);
+          uploadedCount += 1;
+        } catch (reason) {
+          failure = reason;
+          break;
+        }
+      }
+      if (failure) {
+        const message = failure instanceof Error ? failure.message : "Image upload failed.";
+        onError(uploadedCount ? `${uploadedCount} image${uploadedCount === 1 ? "" : "s"} added, but another image could not be uploaded: ${message}` : message);
+      } else {
+        onMessage(`${uploadedCount} gallery image${uploadedCount === 1 ? "" : "s"} added.`);
+      }
     } finally {
       imageLock.current = false;
-      setUploadingImage(false);
+      setGalleryOperation(null);
     }
   }
 
-  async function removeImage() {
+  async function promoteImage(imageId: string) {
     if (!editingService || imageLock.current || serviceLock.current) return;
     imageLock.current = true;
-    setRemovingImage(true);
+    setGalleryOperation("promote");
     onError("");
     try {
-      const data = await responseData(await fetch(`/api/admin/services/${editingService._id}/image`, { method: "DELETE" }));
-      const updated = { ...editingService, ...data.service } as AdminService;
-      setEditingService(updated);
-      setServiceDraft((current) => current ? { ...current, ...data.service } : current);
-      setServices((current) => current.map((item) => item._id === updated._id ? updated : item));
-      onMessage(data.warning ? `Service image removed. ${data.warning}` : "Service image removed.");
+      const data = await responseData(await fetch(`/api/admin/services/${editingService._id}/images`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "promote", imageId }),
+      }));
+      applyImageService(data.service as Pick<AdminService, "_id" | "image" | "imagePublicId" | "images">);
+      onMessage("Primary image updated.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Primary image could not be changed.");
+    } finally {
+      imageLock.current = false;
+      setGalleryOperation(null);
+    }
+  }
+
+  async function saveGalleryOrder() {
+    if (!editingService || imageLock.current || serviceLock.current) return;
+    imageLock.current = true;
+    setGalleryOperation("order");
+    onError("");
+    try {
+      const data = await responseData(await fetch(`/api/admin/services/${editingService._id}/images`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "order", images: galleryOrderDraft }),
+      }));
+      applyImageService(data.service as Pick<AdminService, "_id" | "image" | "imagePublicId" | "images">);
+      onMessage("Gallery order saved.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Gallery order could not be saved.");
+    } finally {
+      imageLock.current = false;
+      setGalleryOperation(null);
+    }
+  }
+
+  async function removeServiceImage(imageId: string) {
+    if (!editingService || imageLock.current || serviceLock.current) return;
+    imageLock.current = true;
+    setGalleryOperation("remove");
+    onError("");
+    try {
+      const data = await responseData(await fetch(`/api/admin/services/${editingService._id}/images?imageId=${encodeURIComponent(imageId)}`, { method: "DELETE" }));
+      applyImageService(data.service as Pick<AdminService, "_id" | "image" | "imagePublicId" | "images">);
+      onMessage(data.warning ? `Image removed. ${data.warning}` : "Image removed.");
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : "Service image could not be removed.");
     } finally {
       imageLock.current = false;
-      setRemovingImage(false);
+      setGalleryOperation(null);
     }
   }
 
@@ -593,7 +650,7 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
     try {
       const data = await responseData(await fetch(`/api/admin/services?id=${deletingService._id}`, { method: "DELETE" }));
       setServices((current) => data.deleted ? current.filter((item) => item._id !== deletingService._id) : current.map((item) => item._id === deletingService._id ? data.service : item));
-      onMessage(data.archived ? "Service archived to preserve booking history." : "Service deleted.");
+      onMessage(data.archived ? "Service archived to preserve booking history." : data.warning ? `Service deleted. ${data.warning}` : "Service deleted.");
       setDeletingService(null);
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : "Service could not be removed.");
@@ -625,6 +682,9 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
     <div className="mt-6 flex flex-wrap gap-3"><button disabled={creating} className={primaryBtn}>{creating ? createImage ? "Creating service and uploading image…" : "Creating…" : "Create service"}</button><button type="button" disabled={creating} onClick={() => onNavigate("services-list")} className={secondaryBtn}>Cancel</button></div>
   </form>;
 
+  const imageList = serviceDraft?.images ?? [];
+  const galleryImages = imageList.filter((image) => !image.isPrimary);
+  const galleryOrderChanged = galleryImages.some((image) => galleryOrderDraft.find((entry) => entry.id === image.id)?.displayOrder !== image.displayOrder);
   const shown = services.filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase()));
   const categories = [...new Set(shown.map((item) => item.category || "Other"))];
   return <section className="space-y-6">
@@ -641,21 +701,37 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
         <button type="button" onClick={() => setDeletingService(service)} className={secondaryBtn}>Delete or archive</button>
       </article>)}</div>
     </div>)}
-    <AdminModal open={Boolean(editingService && serviceDraft)} title="Edit service" description="Update the service catalogue details and image." dirty={Boolean(serviceDraft && editingService && (JSON.stringify(serviceDraft) !== JSON.stringify(editingService) || editImage))} busy={saving || uploadingImage || removingImage} onClose={() => { setEditingService(null); setServiceDraft(null); setEditImage(null); }}>
+    <AdminModal open={Boolean(editingService && serviceDraft)} title="Edit service" description="Update the service catalogue details and image gallery." dirty={Boolean(serviceDraft && editingService && (JSON.stringify(serviceDraft) !== JSON.stringify(editingService) || galleryOrderChanged))} busy={saving || galleryOperation !== null} onClose={() => { setEditingService(null); setServiceDraft(null); setGalleryOrderDraft([]); }}>
       {serviceDraft && <form onSubmit={saveService}>
         <ServiceFields value={serviceDraft} onChange={(patch) => setServiceDraft((current) => current ? { ...current, ...patch } : current)}/>
-        <div className="mt-5 rounded-2xl border border-soft-border bg-pale-blush/60 p-4">
-          <p className="text-sm font-semibold text-deep-berry">Service image</p>
-          <div className="relative mt-3 aspect-video max-w-xs overflow-hidden rounded-xl bg-pale-blush">
-            <Image src={serviceDraft.image || defaultCatalogueImage} alt={`${serviceDraft.name || "Service"} image preview`} fill sizes="320px" className="object-cover"/>
+        <section aria-label="Service image gallery" className="mt-5 rounded-2xl border border-soft-border bg-pale-blush/60 p-4 sm:p-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div><p className="text-sm font-semibold text-deep-berry">Service image gallery</p><p className="mt-1 text-xs leading-5 text-dark-text/70">The primary image appears first. Add photos, choose a primary, or set gallery order.</p></div>
+            <label className={`${secondaryBtn} inline-flex cursor-pointer items-center gap-2 ${galleryOperation ? "pointer-events-none opacity-50" : ""}`}><FiUpload aria-hidden="true"/>{galleryOperation === "upload" ? "Uploading…" : "Add photos"}<input type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={Boolean(galleryOperation) || saving} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void uploadGalleryImages(files); }} className="sr-only"/></label>
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <label className={`${secondaryBtn} inline-flex cursor-pointer items-center gap-2 ${uploadingImage || removingImage || saving ? "pointer-events-none opacity-50" : ""}`}><FiUpload aria-hidden="true"/>{uploadingImage ? "Uploading…" : "Upload or replace image"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingImage || removingImage || saving} onChange={(event) => { const file = event.target.files?.[0]; setEditImage(file ?? null); if (file) void uploadEditImage(file); event.currentTarget.value = ""; }} className="sr-only"/></label>
-            {serviceDraft.imagePublicId && <button type="button" disabled={uploadingImage || removingImage || saving} onClick={() => void removeImage()} className="text-sm text-deep-berry underline disabled:opacity-50">{removingImage ? "Removing…" : "Remove image"}</button>}
-          </div>
-          {editImage && <p className="mt-2 text-xs text-dark-text/70">Selected: {editImage.name}</p>}
-        </div>
-        <div className="mt-6"><button type="submit" disabled={saving || uploadingImage || removingImage} className={primaryBtn}>{saving ? "Saving…" : "Save Changes"}</button></div>
+          {imageList.length ? <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+            {imageList.map((image) => {
+              const isPrimary = image.isPrimary;
+              const order = galleryOrderDraft.find((entry) => entry.id === image.id)?.displayOrder ?? image.displayOrder;
+              return <article key={image.id} className={`overflow-hidden rounded-xl border bg-surface shadow-sm ${isPrimary ? "border-brand-pink ring-1 ring-brand-pink/30" : "border-soft-border"}`}>
+                <div className="relative aspect-[4/3] bg-pale-blush">
+                  <Image src={image.url || defaultCatalogueImage} alt={image.alt || `${serviceDraft.name} image`} fill sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw" className={image.url === defaultCatalogueImage ? "object-contain p-4" : "object-cover"}/>
+                  <span className={`absolute left-2 top-2 rounded-full px-2.5 py-1 text-[10px] font-semibold shadow-sm ${isPrimary ? "bg-deep-berry text-white" : "bg-surface/95 text-deep-berry"}`}>{isPrimary ? "Primary" : `Gallery · ${order}`}</span>
+                </div>
+                <div className="space-y-2 p-2.5">
+                  {!isPrimary && <label className="flex items-center justify-between gap-2 text-[11px] text-dark-text/75">Display order<input type="number" min={1} max={10000} step={1} value={Number.isFinite(order) ? order : ""} disabled={Boolean(galleryOperation) || saving} onChange={(event) => setGalleryOrderDraft((current) => current.map((entry) => entry.id === image.id ? { ...entry, displayOrder: event.target.value === "" ? Number.NaN : Number(event.target.value) } : entry))} aria-label={`Display order for ${image.alt || serviceDraft.name}`} className={`${input} min-h-9 w-20 px-2 text-center`}/></label>}
+                  {!isPrimary && <button type="button" disabled={Boolean(galleryOperation) || saving} onClick={() => void promoteImage(image.id)} className="min-h-9 w-full rounded-lg border border-brand-pink/35 px-2 text-xs font-semibold text-deep-berry transition-colors hover:bg-pale-blush disabled:opacity-50">{galleryOperation === "promote" ? "Updating…" : "Make primary"}</button>}
+                  {(!isPrimary || !isDefaultServiceImage(image)) && <button type="button" disabled={Boolean(galleryOperation) || saving} onClick={() => void removeServiceImage(image.id)} aria-label={`Remove ${isPrimary ? "primary" : "gallery"} image ${image.alt || serviceDraft.name}`} className="min-h-9 w-full rounded-lg px-2 text-xs font-medium text-error transition-colors hover:bg-error/5 disabled:opacity-50">{galleryOperation === "remove" ? "Removing…" : "Remove image"}</button>}
+                </div>
+              </article>;
+            })}
+          </div> : <p className="mt-4 rounded-xl border border-dashed border-soft-border bg-surface px-4 py-6 text-center text-sm text-dark-text/70">No service images yet. Add a photo to make it the primary image.</p>}
+          {galleryImages.length > 0 && <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-soft-border pt-4">
+            <p className="text-xs text-dark-text/70">Gallery numbers must be unique positive whole numbers.</p>
+            <button type="button" disabled={!galleryOrderChanged || Boolean(galleryOperation) || saving} onClick={() => void saveGalleryOrder()} className={`${primaryBtn} min-h-10 px-4 text-xs`}>{galleryOperation === "order" ? "Saving order…" : "Save gallery order"}</button>
+          </div>}
+        </section>
+        <div className="mt-6"><button type="submit" disabled={saving || Boolean(galleryOperation)} className={primaryBtn}>{saving ? "Saving…" : "Save Changes"}</button></div>
       </form>}
     </AdminModal>
     <AdminModal open={Boolean(deletingService)} title="Remove service?" description={deletingService ? `Remove ${deletingService.name}? Services with booking or package references will be archived.` : undefined} busy={deleting} showCancel={false} onClose={() => setDeletingService(null)}>

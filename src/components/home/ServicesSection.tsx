@@ -5,11 +5,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
-import { FiEye, FiShoppingBag } from "react-icons/fi";
+import { FiChevronLeft, FiChevronRight, FiEye, FiShoppingBag } from "react-icons/fi";
 import { addCartEntry } from "@/lib/cart";
 import { defaultCatalogueImage } from "@/lib/brand";
 
-type CatalogueItem = { _id: string; name: string; description: string; image: string; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; serviceIds?: string[]; components?: { name: string }[] };
+type CatalogueImage = { id: string; url: string; alt: string; isPrimary: boolean; displayOrder: number };
+type CatalogueItem = { _id: string; name: string; description: string; image: string; images?: CatalogueImage[]; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; serviceIds?: string[]; components?: { name: string }[] };
 const categories = ["Acrylic Nail Sets", "Gel Nail Sets", "Pedicures", "Nail Care", "Additional Services", "Combination Packages"];
 const formatPrice = (item: CatalogueItem) => item.priceConfirmed && typeof item.price === "number" ? `R${item.price}` : "Price to be confirmed";
 
@@ -45,6 +46,17 @@ function ItemCard({ item, onBook, onView }: { item: CatalogueItem; onBook: (item
 }
 
 function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClose: () => void; onBook: (item: CatalogueItem) => void }) {
+  const images = item.images?.length ? [...item.images].sort((left, right) => Number(right.isPrimary) - Number(left.isPrimary) || left.displayOrder - right.displayOrder || left.id.localeCompare(right.id)) : [{
+    id: `${item._id}-primary`,
+    url: item.image || defaultCatalogueImage,
+    alt: item.name,
+    isPrimary: true,
+    displayOrder: 0,
+  }];
+  const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const selectedIndex = Math.max(0, images.findIndex((galleryImage) => galleryImage.id === selectedImageId));
+  const focusedImage = images[selectedIndex];
+
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -53,8 +65,14 @@ function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClos
     return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
   }, [onClose]);
 
-  const image = item.image || defaultCatalogueImage;
   function keepFocusInside(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (images.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      const nextIndex = (selectedIndex + direction + images.length) % images.length;
+      setSelectedImageId(images[nextIndex].id);
+      return;
+    }
     if (event.key !== "Tab") return;
     const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])')];
     const first = controls[0];
@@ -70,8 +88,26 @@ function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClos
       <button type="button" autoFocus onClick={onClose} aria-label="Close product details" className="grid size-10 shrink-0 place-items-center rounded-full border border-pale-blush bg-surface text-2xl leading-none text-deep-berry transition-colors hover:bg-pale-blush">×</button>
     </div>
     <div className="grid min-h-[calc(100dvh-4rem)] lg:grid-cols-[1.1fr_0.9fr]">
-      <div className={`relative min-h-[38vh] sm:min-h-[52vh] lg:min-h-full ${image === defaultCatalogueImage ? "bg-brand-white" : "bg-soft-pink"}`}>
-        <Image src={image} alt={item.name} fill priority sizes="(max-width: 1024px) 100vw, 58vw" className={image === defaultCatalogueImage ? "object-contain p-12" : "object-cover"} />
+      <div className="min-w-0 bg-pale-blush/55 p-3 sm:p-5 lg:min-h-full lg:p-7">
+        <div className={`grid h-full min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_104px] ${focusedImage.url === defaultCatalogueImage ? "bg-brand-white" : ""}`}>
+          <div className={`group relative aspect-[4/3] min-h-[32vh] overflow-hidden rounded-[22px] bg-soft-pink shadow-sm sm:min-h-[45vh] lg:aspect-auto lg:min-h-[62vh] ${focusedImage.url === defaultCatalogueImage ? "bg-brand-white" : ""}`}>
+            <Image key={focusedImage.id} src={focusedImage.url || defaultCatalogueImage} alt={focusedImage.alt || item.name} fill priority={selectedIndex === 0} sizes="(max-width: 1024px) 100vw, 58vw" className={focusedImage.url === defaultCatalogueImage ? "object-contain p-12" : "object-cover transition-opacity duration-200"} />
+            {images.length > 1 && <>
+              <button type="button" onClick={() => setSelectedImageId(images[(selectedIndex - 1 + images.length) % images.length].id)} aria-label="Show previous service image" className="absolute left-3 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full border border-white/60 bg-surface/90 text-deep-berry shadow-sm transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
+                <FiChevronLeft aria-hidden="true" size={22}/>
+              </button>
+              <button type="button" onClick={() => setSelectedImageId(images[(selectedIndex + 1) % images.length].id)} aria-label="Show next service image" className="absolute right-3 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full border border-white/60 bg-surface/90 text-deep-berry shadow-sm transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
+                <FiChevronRight aria-hidden="true" size={22}/>
+              </button>
+            </>}
+            {images.length > 1 && <span aria-live="polite" className="absolute bottom-3 right-3 rounded-full bg-charcoal/70 px-3 py-1 text-xs font-medium text-white">{selectedIndex + 1} / {images.length}</span>}
+          </div>
+          {images.length > 1 && <div role="group" aria-label={`${item.name} photos`} className="flex min-w-0 snap-x gap-2 overflow-x-auto pb-1 [scrollbar-width:thin] lg:max-h-[62vh] lg:snap-y lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0 lg:pr-1">
+            {images.map((galleryImage, index) => <button key={galleryImage.id} type="button" onClick={() => setSelectedImageId(galleryImage.id)} aria-label={`Show image ${index + 1} of ${images.length}: ${galleryImage.alt || item.name}`} aria-pressed={galleryImage.id === focusedImage.id} className={`relative h-20 w-20 shrink-0 snap-start overflow-hidden rounded-xl border-2 bg-surface transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry sm:h-24 sm:w-24 lg:h-24 lg:w-full ${galleryImage.id === focusedImage.id ? "border-deep-berry shadow-md" : "border-transparent opacity-80 hover:opacity-100"}`}>
+              <Image src={galleryImage.url || defaultCatalogueImage} alt="" fill sizes="96px" className={galleryImage.url === defaultCatalogueImage ? "object-contain p-2" : "object-cover"}/>
+            </button>)}
+          </div>}
+        </div>
       </div>
       <div className="flex flex-col px-5 py-7 sm:px-9 sm:py-10 lg:justify-center lg:px-12 xl:px-16">
         <p className="text-xs font-semibold text-deep-berry">{item.isPackage ? "A little something extra" : item.category || "Nail care"}</p>
