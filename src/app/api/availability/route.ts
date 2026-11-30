@@ -9,15 +9,12 @@ export async function GET(request: Request) {
   const serviceId = searchParams.get("serviceId") ?? "";
   const packageId = searchParams.get("packageId") ?? "";
   let items: unknown[] | undefined;
-  let extras: { extraId: string; quantity: number }[] = [];
-  try { extras = searchParams.has("extras") ? JSON.parse(searchParams.get("extras")!) : []; }
-  catch { return Response.json({ error: "Extra selection is invalid." }, { status: 400 }); }
   try { items = searchParams.has("items") ? JSON.parse(searchParams.get("items")!) : undefined; }
   catch { return Response.json({ error: "Cart selection is invalid." }, { status: 400 }); }
-  if (!validDate(date) || !Array.isArray(extras) || extras.length > 20) return Response.json({ error: "Choose a service or package and a valid date." }, { status: 400 });
+  if (!validDate(date)) return Response.json({ error: "Choose a service or package and a valid date." }, { status: 400 });
   try {
     await connectDb();
-    try { await loadCatalogueQuote(items ? { items, extras } : { serviceId, packageId, extras }); }
+    try { await loadCatalogueQuote(items !== undefined ? { items } : { serviceId, packageId }); }
     catch (error) { return Response.json({ date, times: [], error: error instanceof Error ? error.message : "Choose an available service." }, { status: 404 }); }
     const reservation = calculateBookingReservation();
     if (!reservation) return Response.json({ date, times: [], error: "Choose an available service." }, { status: 400 });

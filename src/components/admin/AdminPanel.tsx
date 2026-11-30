@@ -484,6 +484,7 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
   const [editImage, setEditImage] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [removingImage, setRemovingImage] = useState(false);
   const [deletingService, setDeletingService] = useState<AdminService | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [search, setSearch] = useState("");
@@ -586,7 +587,7 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
   async function removeImage() {
     if (!editingService || imageLock.current || serviceLock.current) return;
     imageLock.current = true;
-    setUploadingImage(true);
+    setRemovingImage(true);
     onError("");
     try {
       const data = await responseData(await fetch(`/api/admin/services/${editingService._id}/image`, { method: "DELETE" }));
@@ -599,7 +600,7 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
       onError(reason instanceof Error ? reason.message : "Service image could not be removed.");
     } finally {
       imageLock.current = false;
-      setUploadingImage(false);
+      setRemovingImage(false);
     }
   }
 
@@ -635,9 +636,11 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
   if (view === "services-add") return <form onSubmit={createService} className={card}>
     <h2 className="font-display text-4xl font-semibold text-deep-berry">New service</h2>
     <p className="mb-6 mt-2 text-sm text-dark-text/70">Fill in what customers should see before they book. Add a photo now or after saving.</p>
-    <ServiceFields value={draft} onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}/>
-    <label className="mt-5 block text-xs">Service image <span className="text-dark-text/60">(JPG, PNG or WebP up to 5 MB)</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setCreateImage(event.target.files?.[0] ?? null)} className="mt-2 block w-full text-sm"/></label>
-    <div className="mt-6 flex flex-wrap gap-3"><button disabled={creating} className={primaryBtn}>{creating ? createImage ? "Creating service and uploading image…" : "Creating…" : "Create service"}</button><button type="button" onClick={() => onNavigate("services-list")} className={secondaryBtn}>Cancel</button></div>
+    <fieldset disabled={creating} className="min-w-0 space-y-5 border-0 p-0">
+      <ServiceFields value={draft} onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}/>
+      <label className="block text-xs">Service image <span className="text-dark-text/60">(JPG, PNG or WebP up to 5 MB)</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setCreateImage(event.target.files?.[0] ?? null)} className="mt-2 block w-full text-sm"/></label>
+    </fieldset>
+    <div className="mt-6 flex flex-wrap gap-3"><button disabled={creating} className={primaryBtn}>{creating ? createImage ? "Creating service and uploading image…" : "Creating…" : "Create service"}</button><button type="button" disabled={creating} onClick={() => onNavigate("services-list")} className={secondaryBtn}>Cancel</button></div>
   </form>;
 
   const shown = services.filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase()));
@@ -656,7 +659,7 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
         <button type="button" onClick={() => setDeletingService(service)} className={secondaryBtn}>Delete or archive</button>
       </article>)}</div>
     </div>)}
-    <AdminModal open={Boolean(editingService && serviceDraft)} title="Edit service" description="Update the service catalogue details and image." dirty={Boolean(serviceDraft && editingService && (JSON.stringify(serviceDraft) !== JSON.stringify(editingService) || editImage))} onClose={() => { setEditingService(null); setServiceDraft(null); setEditImage(null); }}>
+    <AdminModal open={Boolean(editingService && serviceDraft)} title="Edit service" description="Update the service catalogue details and image." dirty={Boolean(serviceDraft && editingService && (JSON.stringify(serviceDraft) !== JSON.stringify(editingService) || editImage))} busy={saving || uploadingImage || removingImage} onClose={() => { setEditingService(null); setServiceDraft(null); setEditImage(null); }}>
       {serviceDraft && <form onSubmit={saveService}>
         <ServiceFields value={serviceDraft} onChange={(patch) => setServiceDraft((current) => current ? { ...current, ...patch } : current)}/>
         <div className="mt-5 rounded-2xl border border-soft-border bg-pale-blush/60 p-4">
@@ -665,15 +668,15 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
             <Image src={serviceDraft.image || defaultCatalogueImage} alt={`${serviceDraft.name || "Service"} image preview`} fill sizes="320px" className="object-cover"/>
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <label className={`${secondaryBtn} inline-flex cursor-pointer items-center gap-2 ${uploadingImage ? "pointer-events-none opacity-50" : ""}`}><FiUpload aria-hidden="true"/>{uploadingImage ? "Uploading…" : "Upload or replace image"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingImage || saving} onChange={(event) => { const file = event.target.files?.[0]; setEditImage(file ?? null); if (file) void uploadEditImage(file); event.currentTarget.value = ""; }} className="sr-only"/></label>
-            {serviceDraft.imagePublicId && <button type="button" disabled={uploadingImage || saving} onClick={() => void removeImage()} className="text-sm text-deep-berry underline disabled:opacity-50">Remove image</button>}
+            <label className={`${secondaryBtn} inline-flex cursor-pointer items-center gap-2 ${uploadingImage || removingImage || saving ? "pointer-events-none opacity-50" : ""}`}><FiUpload aria-hidden="true"/>{uploadingImage ? "Uploading…" : "Upload or replace image"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingImage || removingImage || saving} onChange={(event) => { const file = event.target.files?.[0]; setEditImage(file ?? null); if (file) void uploadEditImage(file); event.currentTarget.value = ""; }} className="sr-only"/></label>
+            {serviceDraft.imagePublicId && <button type="button" disabled={uploadingImage || removingImage || saving} onClick={() => void removeImage()} className="text-sm text-deep-berry underline disabled:opacity-50">{removingImage ? "Removing…" : "Remove image"}</button>}
           </div>
           {editImage && <p className="mt-2 text-xs text-dark-text/70">Selected: {editImage.name}</p>}
         </div>
-        <div className="mt-6"><button type="submit" disabled={saving || uploadingImage} className={primaryBtn}>{saving ? "Saving…" : "Save Changes"}</button></div>
+        <div className="mt-6"><button type="submit" disabled={saving || uploadingImage || removingImage} className={primaryBtn}>{saving ? "Saving…" : "Save Changes"}</button></div>
       </form>}
     </AdminModal>
-    <AdminModal open={Boolean(deletingService)} title="Remove service?" description={deletingService ? `Remove ${deletingService.name}? Services with booking or package references will be archived.` : undefined} showCancel={false} onClose={() => setDeletingService(null)}>
+    <AdminModal open={Boolean(deletingService)} title="Remove service?" description={deletingService ? `Remove ${deletingService.name}? Services with booking or package references will be archived.` : undefined} busy={deleting} showCancel={false} onClose={() => setDeletingService(null)}>
       <div className="flex justify-end gap-2"><button type="button" disabled={deleting} onClick={() => setDeletingService(null)} className={secondaryBtn}>Cancel</button><button type="button" disabled={deleting} onClick={() => void confirmDeleteService()} className="min-h-11 rounded-xl bg-deep-berry px-5 text-sm font-semibold text-white disabled:opacity-50">{deleting ? "Removing…" : "Confirm removal"}</button></div>
     </AdminModal>
   </section>;
@@ -783,7 +786,7 @@ function ExtraEditor({ onMessage, onError }: { onMessage: (message: string) => v
           <button type="button" onClick={() => void toggleExtra(extra)} className={secondaryBtn}>{extra.active ? "Deactivate" : "Activate"}</button>
           <button type="button" onClick={() => setDeletingExtra(extra)} className={secondaryBtn}>Delete</button>
         </article>)}</div>}
-    <AdminModal open={modalOpen} title={selected ? "Edit extra" : "Add extra"} description="Choose a clear name, unit price and charging method." dirty={dirty} onClose={closeEditor}>
+    <AdminModal open={modalOpen} title={selected ? "Edit extra" : "Add extra"} description="Choose a clear name, unit price and charging method." dirty={dirty} busy={saving} onClose={closeEditor}>
       <form onSubmit={saveExtra} className="grid gap-4 sm:grid-cols-2">
         <label className="text-sm">Extra name<input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => { const name = event.target.value; setDraft((current) => ({ ...current, name, ...(selected ? {} : { key: name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) }) })); }} className={`${input} mt-1`}/></label>
         <label className="text-sm">Unique key<input required pattern="[a-z0-9][a-z0-9_-]{1,79}" maxLength={80} value={draft.key} onChange={(event) => setDraft((current) => ({ ...current, key: event.target.value.toLowerCase() }))} className={`${input} mt-1`}/></label>
@@ -795,7 +798,7 @@ function ExtraEditor({ onMessage, onError }: { onMessage: (message: string) => v
         <div className="sm:col-span-2"><button type="submit" disabled={saving} className={primaryBtn}>{saving ? "Saving…" : selected ? "Save Changes" : "Create Extra"}</button></div>
       </form>
     </AdminModal>
-    <AdminModal open={Boolean(deletingExtra)} title="Delete extra?" description={deletingExtra ? `Delete ${deletingExtra.name}? Extras on historical bookings will be archived instead.` : undefined} showCancel={false} onClose={() => setDeletingExtra(null)}>
+    <AdminModal open={Boolean(deletingExtra)} title="Delete extra?" description={deletingExtra ? `Delete ${deletingExtra.name}? Extras on historical bookings will be archived instead.` : undefined} busy={deleting} showCancel={false} onClose={() => setDeletingExtra(null)}>
       <div className="flex justify-end gap-2"><button type="button" disabled={deleting} onClick={() => setDeletingExtra(null)} className={secondaryBtn}>Cancel</button><button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="min-h-11 rounded-xl bg-deep-berry px-5 text-sm font-semibold text-white disabled:opacity-50">{deleting ? "Removing…" : "Confirm deletion"}</button></div>
     </AdminModal>
   </section>;
@@ -899,13 +902,13 @@ function PackageEditor({ services, onMessage, onError }: { services: AdminServic
   const packageDirty = Boolean(editing && packageDraft && JSON.stringify(editing) !== JSON.stringify(packageDraft));
   return <section className={`${card} space-y-5`}>
     <div><h2 className="font-display text-4xl">Combination packages</h2><p className="mt-2 text-sm text-dark-text/70">Package prices are calculated from current prices of included services. Extras are selected independently at checkout.</p></div>
-    <form onSubmit={createPackage} className="border-b border-soft-border pb-6">{packageFields(draft, (patch) => setDraft((current) => ({ ...current, ...patch })))}<button disabled={saving} className={`${primaryBtn} mt-4`}>{saving ? "Saving…" : "Add package"}</button></form>
+    <form onSubmit={createPackage} aria-busy={saving} className="border-b border-soft-border pb-6"><fieldset disabled={saving} className="min-w-0 border-0 p-0">{packageFields(draft, (patch) => setDraft((current) => ({ ...current, ...patch })))}</fieldset><button disabled={saving} className={`${primaryBtn} mt-4`}>{saving ? "Saving…" : "Add package"}</button></form>
     {loaded && !packages.length && <p className="rounded-2xl border border-dashed border-soft-border p-8 text-center text-sm text-dark-text/70">No packages have been configured.</p>}
     <div className="space-y-3">{packages.map((item) => <article key={item._id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-soft-border bg-surface p-4"><div className="min-w-0 flex-1"><p className="font-semibold text-deep-berry">{item.name}</p><p className="text-xs text-dark-text/70">{item.serviceIds.length} included services</p></div><span className={`rounded-full border px-2.5 py-1 text-[10px] ${item.active ? "border-success/25 bg-success/10 text-success" : "border-soft-border bg-pale-blush text-dark-text/70"}`}>{item.active ? "Active" : "Inactive"}</span><button type="button" onClick={() => openEdit(item)} className={secondaryBtn}>Edit</button><button type="button" onClick={() => void togglePackage(item)} className={secondaryBtn}>{item.active ? "Deactivate" : "Activate"}</button><button type="button" onClick={() => setDeletingPackage(item)} className={secondaryBtn}>Delete or archive</button></article>)}</div>
-    <AdminModal open={Boolean(editing && packageDraft)} title="Edit package" description="Update its name, description, included services and active status." dirty={packageDirty} onClose={closeEdit}>
+    <AdminModal open={Boolean(editing && packageDraft)} title="Edit package" description="Update its name, description, included services and active status." dirty={packageDirty} busy={saving} onClose={closeEdit}>
       {packageDraft && <form onSubmit={updatePackage}>{packageFields(packageDraft, (patch) => setPackageDraft((current) => current ? { ...current, ...patch } : current))}<button type="submit" disabled={saving} className={`${primaryBtn} mt-6`}>{saving ? "Saving…" : "Save Changes"}</button></form>}
     </AdminModal>
-    <AdminModal open={Boolean(deletingPackage)} title="Remove package?" description={deletingPackage ? `Remove ${deletingPackage.name}? Packages with booking history will be archived.` : undefined} showCancel={false} onClose={() => setDeletingPackage(null)}>
+    <AdminModal open={Boolean(deletingPackage)} title="Remove package?" description={deletingPackage ? `Remove ${deletingPackage.name}? Packages with booking history will be archived.` : undefined} busy={deleting} showCancel={false} onClose={() => setDeletingPackage(null)}>
       <div className="flex justify-end gap-2"><button type="button" disabled={deleting} onClick={() => setDeletingPackage(null)} className={secondaryBtn}>Cancel</button><button type="button" disabled={deleting} onClick={() => void confirmDeletePackage()} className="min-h-11 rounded-xl bg-deep-berry px-5 text-sm font-semibold text-white disabled:opacity-50">{deleting ? "Removing…" : "Confirm removal"}</button></div>
     </AdminModal>
   </section>;

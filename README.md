@@ -131,22 +131,26 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $backupPath) -or (Get-Item $backupPa
 }
 ```
 
-Run the migration from a development shell with `MONGODB_URI` set to the development Atlas database:
+The command is read-only by default. Run it first with `MONGODB_URI` set to the intended development database:
 
 ```powershell
 npm run migrate:independent-extras
 ```
 
-The migration deduplicates legacy definitions by normalized name, refuses conflicting prices or charging methods, creates and verifies independent Extra records before removing the embedded service arrays, and does not modify bookings. It is idempotent. If it reports a conflict, it leaves embedded service data in place; resolve the catalogue conflict and run it again. It never resets collections or deletes bookings.
+Review the dry-run report for existing extras, new extras to create, duplicate definitions to merge, service records to update and conflicts. The dry run makes no database writes. To apply a conflict-free plan to a local development database, explicitly pass `--apply`:
 
-For production, first verify and test the backup, schedule a maintenance window, and ensure the deployment environment sets `NODE_ENV=production` and the intended production `MONGODB_URI`. Only then explicitly confirm and run:
+```powershell
+npm run migrate:independent-extras -- --apply
+```
+
+Applying to **any remote MongoDB target** (including Atlas development) or from an environment with `NODE_ENV=production` requires both a production confirmation flag and environment variable. This intentionally conservative check still protects production if `NODE_ENV` is unset:
 
 ```powershell
 $env:CONFIRM_PRODUCTION_EXTRA_MIGRATION = "yes"
-npm run migrate:independent-extras
+npm run migrate:independent-extras -- --apply --confirm-production
 ```
 
-Run this command once per target database, using the matching database credentials and backup. Do not point integration tests at either Atlas database.
+Only use the production confirmation after verifying and testing the backup and scheduling a maintenance window. The migration is never run by application startup, deployment or catalogue seeding. It deduplicates legacy definitions by normalized name, refuses conflicting prices or charging methods, creates and verifies independent Extra records before removing embedded service arrays, and never modifies bookings or resets/deletes collections. If it reports a conflict, resolve the catalogue conflict and run the dry run again. Repeated successful runs do not create duplicates. Do not point integration tests at any Atlas database.
 
 ### Booking workflow and availability
 

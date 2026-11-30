@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { buttonStyles } from "@/lib/button";
 import { businessProfile, defaultCatalogueImage } from "@/lib/brand";
 import { todayInSalon } from "@/lib/timezone";
+import { buildAvailabilityRequestUrl } from "@/lib/availability-request";
 import { addCartEntry, getCartSnapshot, getServerCartSnapshot, saveCart, subscribeCart, type CartEntry } from "@/lib/cart";
 
 type Extra = { _id: string; key: string; name: string; description?: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN" };
@@ -38,7 +39,7 @@ export default function BookingForm() {
   const [serviceError, setServiceError] = useState("");
   const [date, setDate] = useState("");
   const [times, setTimes] = useState<string[]>([]);
-  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityResolvedUrl, setAvailabilityResolvedUrl] = useState("");
   const [availabilityMessage, setAvailabilityMessage] = useState("Choose a date to see available times.");
   const [time, setTime] = useState("");
   const [busy, setBusy] = useState(false);
@@ -64,13 +65,18 @@ export default function BookingForm() {
     ...(entry.kind === "package" ? { packageId: entry.id } : { serviceId: entry.id }),
   })), [lines]);
   const selectedExtras = useMemo(() => Object.entries(extraQuantities).filter(([, quantity]) => quantity > 0).map(([extraId, quantity]) => ({ extraId, quantity })), [extraQuantities]);
-  const quoteQuery = JSON.stringify({ items: itemsForQuote, extras: selectedExtras });
   const itemsReady = lines.length > 0 && itemsForQuote.length === lines.length;
+  const availabilityUrl = date && itemsReady ? buildAvailabilityRequestUrl(date, itemsForQuote) : "";
+  const availabilityLoading = Boolean(availabilityUrl && availabilityResolvedUrl !== availabilityUrl);
   const allPricesSet = lines.length > 0 && lines.every((line) => line.item?.priceConfirmed && typeof line.item.price === "number");
   const extrasTotal = extras.reduce((sum, extra) => sum + extra.unitPrice * (extraQuantities[extra._id] || 0), 0);
   const total = allPricesSet ? lines.reduce((sum, line) => sum + Number(line.item?.price), 0) + extrasTotal : null;
 
-  function updateCart(next: CartEntry[]) { saveCart(next); setSuccess(null); setTimes([]); setTime(""); setAvailabilityLoading(Boolean(date && next.length)); setAvailabilityMessage(date && next.length ? "Checking available times…" : "Choose a date to see available times."); }
+  function updateCart(next: CartEntry[]) {
+    const nextIsReady = next.length > 0 && next.every((entry) => (entry.kind === "package" ? packages : services).some((item) => item._id === entry.id));
+    saveCart(next); setSuccess(null); setTimes([]); setTime(""); setAvailabilityResolvedUrl("");
+    setAvailabilityMessage(date && nextIsReady ? "Checking available times…" : date ? "Choose an available service or package to see times." : "Choose a date to see available times.");
+  }
   function updateExtra(extra: Extra, raw: string) {
     const quantity = raw === "" ? 0 : Number(raw);
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > 10) { toast.error("Enter a quantity from 0 to 10."); return; }
@@ -83,29 +89,38 @@ export default function BookingForm() {
   }
 
   useEffect(() => {
-    if (!date || !itemsReady) return;
+    if (!availabilityUrl) return;
     const controller = new AbortController();
     let timedOut = false;
-    const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 15000);
-    const selection = JSON.parse(quoteQuery) as { items: typeof itemsForQuote; extras: typeof selectedExtras };
-    const params = new URLSearchParams({ date, items: JSON.stringify(selection.items), extras: JSON.stringify(selection.extras) });
-    fetch("/api/availability?" + params.toString(), { signal: controller.signal }).then(async (response) => {
+    const timeout = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      timedOut = true;
+      controller.abort();
+      setAvailabilityMessage("Availability took too long to load. Please choose the date again.");
+      setAvailabilityResolvedUrl(availabilityUrl);
+    }, 15000);
+    fetch(availabilityUrl, { signal: controller.signal }).then(async (response) => {
+      if (controller.signal.aborted) return;
       const data = await response.json();
+      if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(data.error || "Availability could not be loaded.");
       const available = data.times ?? [];
       setTimes(available);
       setAvailabilityMessage(available.length ? "Choose one of the available times." : "No available appointment times on this date. Please select another date.");
+      setAvailabilityResolvedUrl(availabilityUrl);
       if (!available.length) toast.info("No available times on this date.");
     }).catch((error: unknown) => {
       if (error instanceof DOMException && error.name === "AbortError") {
-        if (timedOut) { setAvailabilityMessage("Availability took too long to load. Please choose the date again."); setAvailabilityLoading(false); }
+        if (timedOut) setAvailabilityResolvedUrl(availabilityUrl);
         return;
       }
+      if (controller.signal.aborted) return;
       setTimes([]); setAvailabilityMessage(error instanceof Error ? error.message : "Availability could not be loaded.");
+      setAvailabilityResolvedUrl(availabilityUrl);
       if (error instanceof Error) toast.warning(error.message);
-    }).finally(() => { window.clearTimeout(timeout); if (!controller.signal.aborted) setAvailabilityLoading(false); });
+    }).finally(() => window.clearTimeout(timeout));
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [date, itemsReady, quoteQuery]);
+  }, [availabilityUrl]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -135,7 +150,7 @@ export default function BookingForm() {
       if (!response.ok) throw new Error(result.error || "Booking could not be submitted.");
       setSuccess({ reference: result.reference, status: result.status, totalPrice: result.totalPrice, priceNeedsConfirmation: result.priceNeedsConfirmation, customerEmailSent: result.customerEmailSent === true, preferredDate: date, preferredTime: time, items: result.items ?? [], extras: result.extras ?? [] });
       toast.success("Your booking request has been submitted successfully!");
-      saveCart([]); setExtraQuantities({}); setDate(""); setTime(""); setTimes([]); setAvailabilityMessage("Choose a date to see available times."); setAvailabilityLoading(false);
+      saveCart([]); setExtraQuantities({}); setDate(""); setTime(""); setTimes([]); setAvailabilityResolvedUrl(""); setAvailabilityMessage("Choose a date to see available times.");
       formElement.reset(); idempotencyKey.current = crypto.randomUUID();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Booking could not be submitted.";
@@ -199,7 +214,7 @@ export default function BookingForm() {
       </section>
 
       <section className="rounded-3xl border border-pale-blush bg-surface p-5 shadow-sm sm:p-6 md:p-7"><p className="mb-2 text-xs font-semibold text-deep-berry">Step 2 · Choose your appointment</p><h2 className="mb-5 font-display text-4xl font-semibold text-deep-berry">Date and time</h2>
-        <label className="flex max-w-sm flex-col gap-2 text-sm font-medium">Appointment date<input type="date" required min={todayInSalon()} value={date} onChange={(event) => { const nextDate = event.target.value; setDate(nextDate); setTime(""); setTimes([]); setAvailabilityLoading(Boolean(nextDate && itemsReady)); setAvailabilityMessage(nextDate ? "Checking available times…" : "Choose a date to see available times."); setValidationError(""); }} className={input}/></label>
+        <label className="flex max-w-sm flex-col gap-2 text-sm font-medium">Appointment date<input type="date" required min={todayInSalon()} value={date} onChange={(event) => { const nextDate = event.target.value; setDate(nextDate); setTime(""); setTimes([]); setAvailabilityResolvedUrl(""); setAvailabilityMessage(nextDate && itemsReady ? "Checking available times…" : nextDate ? "Choose an available service or package to see times." : "Choose a date to see available times."); setValidationError(""); }} className={input}/></label>
         <fieldset className="mt-5" aria-busy={availabilityLoading}><legend className="mb-3 text-sm font-semibold text-deep-berry">Available times</legend>{availabilityLoading ? <p aria-live="polite" className="rounded-xl bg-soft-pink px-4 py-3 text-sm text-deep-berry/75">Checking available times…</p> : times.length ? <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">{times.map((slot) => <label key={slot} className={cn("flex min-h-12 cursor-pointer items-center justify-center rounded-xl border px-3 text-sm font-semibold transition-colors focus-within:ring-2 focus-within:ring-brand-pink focus-within:ring-offset-2", time === slot ? "border-brand-pink bg-strong-pink text-charcoal shadow-sm" : "border-pale-blush bg-surface text-deep-berry hover:border-brand-pink hover:bg-pale-blush")}><input type="radio" name="available-time" value={slot} required checked={time === slot} onChange={() => { setTime(slot); setValidationError(""); }} className="sr-only"/><span>{slot}</span></label>)}</div> : <p aria-live="polite" className="rounded-xl bg-soft-pink px-4 py-3 text-sm text-deep-berry/75">{date ? availabilityMessage : "Choose a date to see available times."}</p>}</fieldset>
         <p className="mt-3 text-xs text-dark-text/70">Appointment times use {businessProfile.timezone}.</p>
       </section>

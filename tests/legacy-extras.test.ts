@@ -19,6 +19,10 @@ describe("legacy extra migration planning", () => {
       { _id: "service-a", extras: [{ key: "chrome", name: "Chrome", unitPrice: 20, method: "PER_NAIL" }] },
       { _id: "service-b", extras: [{ key: "chrome", name: "Chrome", unitPrice: 25, method: "PER_NAIL" }] },
     ])).toThrow(/Conflicting legacy definitions/);
+    expect(() => planLegacyExtras([
+      { _id: "service-a", extras: [{ key: "3d-effect", name: "3D Effect", unitPrice: 30, method: "PER_DESIGN" }] },
+      { _id: "service-b", extras: [{ key: "3d-effect", name: "3D Effect", unitPrice: 30, method: "PER_NAIL" }] },
+    ])).toThrow(/Conflicting legacy definitions/);
   });
 
   it("rejects malformed entries before a migration can remove any source data", () => {
