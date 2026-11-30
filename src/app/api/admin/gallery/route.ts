@@ -25,7 +25,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   if (!cloudinaryConfigured()) return Response.json({ error: "Image uploads are not configured. Add the Cloudinary server credentials." }, { status: 503 });
   try {
     const form = await request.formData();

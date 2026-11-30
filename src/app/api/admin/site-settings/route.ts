@@ -9,7 +9,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Enter valid site settings." }, { status: 400 });

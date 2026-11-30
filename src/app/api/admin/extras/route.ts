@@ -17,7 +17,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Check the extra details." }, { status: 400 });
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.id !== "string" || !mongoose.isValidObjectId(body.id)) return Response.json({ error: "Invalid extra." }, { status: 400 });
@@ -56,7 +56,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const id = new URL(request.url).searchParams.get("id");
     if (!id || !mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid extra." }, { status: 400 });

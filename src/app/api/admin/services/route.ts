@@ -26,7 +26,7 @@ export async function GET() {
   catch { return Response.json({ error: "Could not load services." }, { status: 503 }); }
 }
 export async function POST(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json(); if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Check the service details." }, { status: 400 });
     const values = validateServiceFields(body);
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
   }
 }
 export async function PATCH(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json();
     const id = body && typeof body === "object" ? (body.id ?? body._id) : undefined;
@@ -59,7 +59,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const id = new URL(request.url).searchParams.get("id");
     if (!id || !mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid service." }, { status: 400 });

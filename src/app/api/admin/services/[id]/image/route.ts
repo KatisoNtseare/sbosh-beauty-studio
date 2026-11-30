@@ -31,7 +31,7 @@ function cleanupFailure(cleaned: boolean) {
 }
 
 export async function POST(request: Request, { params }: Context) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   if (!cloudinaryConfigured()) return Response.json({ error: "Image uploads are not configured. Add the Cloudinary server credentials." }, { status: 503 });
   let uploadedPublicId = "";
   let imageSaved = false;
@@ -75,8 +75,8 @@ export async function POST(request: Request, { params }: Context) {
   }
 }
 
-export async function DELETE(_request: Request, { params }: Context) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+export async function DELETE(request: Request, { params }: Context) {
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const { id } = await params;
     if (!mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid service." }, { status: 400 });

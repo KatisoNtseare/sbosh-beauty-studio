@@ -52,34 +52,28 @@ function getSidebarExpandedServerSnapshot() { return true; }
 
 async function responseData(response: Response) {
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || "The request could not be completed.");
+  if (!response.ok) {
+    if (response.status === 401 && window.location.pathname === "/admin") {
+      window.location.replace("/admin/login");
+    }
+    throw new Error(body.error || "The request could not be completed.");
+  }
   return body;
 }
 
-export default function AdminPanel() {
-  const [authenticated, setAuthenticated] = useState(false);
-  const [sessionChecked, setSessionChecked] = useState(false);
-  const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
+export default function AdminPanel({ adminName }: { adminName: string }) {
   const [error, setError] = useState(""); const [notice, setNotice] = useState("");
   const [bookings, setBookings] = useState<Booking[]>([]); const [counts, setCounts] = useState<Record<string, number>>({});
   const [status, setStatus] = useState("ALL"); const [query, setQuery] = useState(""); const [dateFilter, setDateFilter] = useState(""); const [serviceFilter, setServiceFilter] = useState("ALL");
   const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0); const [serviceNames, setServiceNames] = useState<string[]>([]); const [refreshVersion, setRefreshVersion] = useState(0);
   const [section, setSection] = useState<Section>("overview"); const [calendarDate, setCalendarDate] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const logoutLock = useRef(false);
   const sidebarExpanded = useSyncExternalStore(subscribeSidebar, getSidebarExpanded, getSidebarExpandedServerSnapshot);
   const [greeting, setGreeting] = useState("Welcome back"); const [today, setToday] = useState("");
   const notifySuccess = useCallback((message: string) => { setError(""); setNotice(message); if (message) toast.success(message); }, []);
   const notifyError = useCallback((message: string) => { setNotice(""); setError(message); if (message) toast.error(message); }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/admin/session", { cache: "no-store", signal: controller.signal })
-      .then((response) => response.json())
-      .then((data) => setAuthenticated(data.authenticated === true))
-      .catch(() => undefined)
-      .finally(() => { if (!controller.signal.aborted) setSessionChecked(true); });
-    return () => controller.abort();
-  }, []);
 
   useEffect(() => {
     const updateDateAndGreeting = () => {
@@ -94,20 +88,13 @@ export default function AdminPanel() {
   }, []);
 
   useEffect(() => {
-    if (!authenticated) return;
     const params = new URLSearchParams({ page: String(page) });
     if (status !== "ALL") params.set("status", status);
     if (query.trim()) params.set("customer", query.trim());
     if (dateFilter) params.set("date", dateFilter);
     if (serviceFilter !== "ALL") params.set("service", serviceFilter);
     void fetch(`/api/admin/bookings?${params}`).then(responseData).then((data) => { setBookings(data.bookings ?? []); setCounts(data.counts ?? {}); setPages(data.pages ?? 1); setTotal(data.total ?? 0); setServiceNames(data.services ?? []); }).catch((reason: Error) => notifyError(reason.message));
-  }, [authenticated, dateFilter, notifyError, page, query, refreshVersion, serviceFilter, status]);
-
-  async function login(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError("");
-    try { await responseData(await fetch("/api/admin/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }) })); setAuthenticated(true); setPassword(""); }
-    catch (reason) { notifyError(reason instanceof Error ? reason.message : "Sign-in failed."); }
-  }
+  }, [dateFilter, notifyError, page, query, refreshVersion, serviceFilter, status]);
 
   async function updateBooking(id: string, payload: Record<string, unknown>) {
     setError(""); setNotice("");
@@ -117,30 +104,25 @@ export default function AdminPanel() {
     } catch (reason) { notifyError(reason instanceof Error ? reason.message : "Booking could not be updated."); }
   }
 
-  async function logout() { await fetch("/api/admin/logout", { method: "POST" }); setAuthenticated(false); }
+  async function logout() {
+    if (logoutLock.current) return;
+    logoutLock.current = true;
+    setLoggingOut(true);
+    let signedOut = false;
+    try {
+      await responseData(await fetch("/api/admin/logout", { method: "POST" }));
+      signedOut = true;
+      window.location.replace("/admin/login");
+    } catch (reason) {
+      notifyError(reason instanceof Error ? reason.message : "Sign out failed.");
+    } finally {
+      if (!signedOut) {
+        logoutLock.current = false;
+        setLoggingOut(false);
+      }
+    }
+  }
   const filtered = bookings;
-
-  if (!authenticated && !sessionChecked) return <main className="grid min-h-screen place-items-center bg-pale-blush"><p className="text-sm text-dark-text/70">Checking your studio session…</p></main>;
-
-  if (!authenticated) return <div className="fixed inset-0 z-[60] overflow-y-auto bg-charcoal lg:grid lg:grid-cols-2">
-    <div className="relative hidden overflow-hidden bg-deep-berry p-14 text-charcoal lg:flex lg:flex-col lg:justify-between">
-      <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(70%_60%_at_20%_0%,rgb(227_181_160/0.22),transparent)]"/>
-      <div className="relative"><p className="font-display text-5xl font-semibold tracking-[0.14em]">{businessProfile.logo}</p><p className="mt-2 text-[10px] font-medium tracking-[0.4em] text-rose-gold">BEAUTY STUDIO</p></div>
-      <div className="relative"><p className="eyebrow text-rose-gold">Studio admin</p><h2 className="mt-5 max-w-md font-display text-6xl font-semibold leading-[0.95]">Welcome back.</h2><p className="mt-5 max-w-sm leading-7 text-charcoal/80">Manage bookings, services and opening hours, all in one calm place.</p></div>
-      <p className="relative text-xs text-charcoal/70">{businessProfile.name} · Studio admin</p>
-    </div>
-    <div className="flex min-h-full items-center justify-center p-6">
-      <form onSubmit={login} className="w-full max-w-md">
-        <p className="mb-8 font-display text-3xl font-semibold tracking-[0.14em] text-deep-berry lg:hidden">{businessProfile.logo}</p>
-        <p className="eyebrow mb-4 text-brand-pink">Studio admin</p>
-        <h1 className="mb-8 font-display text-5xl font-semibold text-deep-berry">Sign in</h1>
-        <label className="mb-4 block text-sm font-medium">Email<input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} className={`${input} mt-2`}/></label>
-        <label className="mb-6 block text-sm font-medium">Password<input type="password" required value={password} onChange={(event) => setPassword(event.target.value)} className={`${input} mt-2`}/></label>
-        <button className={`${primaryBtn} w-full`}>Sign in</button>
-        {error && <p role="alert" className="mt-4 text-sm text-error">{error}</p>}
-      </form>
-    </div>
-  </div>;
 
   const stats = calculateBookingStats(counts);
   const go = (id: Section) => { setSection(id); setError(""); setNotice(""); setMenuOpen(false); };
@@ -162,7 +144,7 @@ export default function AdminPanel() {
   ];
 
   const pill = "inline-flex min-h-10 items-center gap-2 rounded-full border border-soft-border bg-surface px-3 text-xs font-semibold text-deep-berry transition-colors hover:bg-pale-blush md:px-4";
-  const firstName = businessProfile.name.split("'")[0];
+  const firstName = adminName.trim().split(/\s+/)[0];
 
   return <div className="min-h-screen bg-pale-blush">
     {menuOpen && <button type="button" aria-label="Close admin menu" onClick={() => setMenuOpen(false)} className="fixed inset-0 z-40 bg-deep-berry/50 backdrop-blur-sm lg:hidden"/>}
@@ -176,8 +158,8 @@ export default function AdminPanel() {
       <div aria-hidden="true" className="gold-rule my-6 opacity-60"/>
       <nav aria-label="Admin sections" className="space-y-1">{navGroups.map((group, index) => <div key={index} className="space-y-1">{group.label && <p className={`px-3 pb-1 pt-5 text-[10px] font-semibold uppercase tracking-[0.22em] text-rose-gold/80 ${sidebarExpanded ? "" : "lg:hidden"}`}>{group.label}</p>}{group.items.map(({ id, label, Icon, badge }) => <button key={id} type="button" onClick={() => go(id)} aria-label={label} title={!sidebarExpanded ? label : undefined} aria-current={section === id ? "page" : undefined} className={`relative flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm transition-colors ${sidebarExpanded ? "" : "lg:justify-center lg:px-0"} ${section === id ? "bg-white/10 font-semibold text-white" : "text-charcoal/75 hover:bg-white/5 hover:text-white"}`}>{section === id && <span aria-hidden="true" className="absolute -left-4 h-6 w-1 rounded-r-full bg-rose-gold"/>}<Icon aria-hidden="true" size={17}/><span className={`flex-1 text-left ${sidebarExpanded ? "" : "lg:hidden"}`}>{label}</span>{badge ? <span className={`rounded-full bg-rose-gold px-2 py-0.5 text-[10px] font-bold text-deep-berry ${sidebarExpanded ? "" : "lg:hidden"}`}>{badge}</span> : null}</button>)}</div>)}</nav>
       <div className="mt-auto pt-8"><div className={`rounded-2xl border border-white/10 bg-white/5 p-4 ${sidebarExpanded ? "" : "lg:border-transparent lg:bg-transparent lg:px-0"}`}>
-        <p className={`text-xs text-charcoal/70 ${sidebarExpanded ? "" : "lg:hidden"}`}>Signed in as</p><p className={`mb-3 text-sm font-semibold ${sidebarExpanded ? "" : "lg:hidden"}`}>Studio admin</p>
-        <button type="button" onClick={() => void logout()} aria-label="Sign out" title={!sidebarExpanded ? "Sign out" : undefined} className={`flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-white/10 text-xs font-semibold transition-colors hover:bg-white/20 ${sidebarExpanded ? "" : "lg:px-0"}`}><FiLogOut aria-hidden="true" size={15}/><span className={sidebarExpanded ? "" : "lg:hidden"}>Sign out</span></button>
+        <p className={`text-xs text-charcoal/70 ${sidebarExpanded ? "" : "lg:hidden"}`}>Signed in as</p><p className={`mb-3 text-sm font-semibold ${sidebarExpanded ? "" : "lg:hidden"}`}>{adminName}</p>
+        <button type="button" onClick={() => void logout()} disabled={loggingOut} aria-label="Sign out" title={!sidebarExpanded ? "Sign out" : undefined} className={`flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-white/10 text-xs font-semibold transition-colors hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50 ${sidebarExpanded ? "" : "lg:px-0"}`}><FiLogOut aria-hidden="true" size={15}/><span className={sidebarExpanded ? "" : "lg:hidden"}>{loggingOut ? "Signing out…" : "Sign out"}</span></button>
       </div></div>
     </aside>
 

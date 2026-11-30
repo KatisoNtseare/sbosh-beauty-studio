@@ -28,7 +28,7 @@ The application reads only `MONGODB_URI`. Integration-test setup requires `MONGO
 1. Use Node.js 20.9 or newer. Use MongoDB Atlas for local application development.
 2. Copy `.env.example` to `.env.local`, then set the Atlas development connection and local values. Keep `.env.local` private.
 3. Run `npm install`, then `npm run dev`.
-4. Open `http://localhost:3000`. Sign in at `/admin` after seeding the administrator with `npm run seed:admin`.
+4. Configure the administrator environment variables below, then open `http://localhost:3000/admin`.
 
 ## Customer booking flow
 
@@ -57,6 +57,19 @@ Each request is stored as `PENDING` and receives a sequential reference such as 
 
 There is no payment step. Email is the official booking communication channel; phone is retained for reference only.
 
+## Administrator authentication
+
+The application has one administrator configured only through server-side environment variables. It does not create, read or write an administrator collection; any legacy records remain untouched. There is no registration, password reset or database credential lookup. Set these values in `.env.local` for local development and in the Vercel project's **Settings → Environment Variables** for each deployment environment:
+
+| Variable | Purpose |
+| --- | --- |
+| `ADMIN_NAME` | Display name shown in the admin dashboard |
+| `ADMIN_EMAIL` | Sign-in email; comparison ignores case and surrounding whitespace |
+| `ADMIN_PASSWORD` | Private sign-in password (at least 12 characters), compared directly and never stored in MongoDB |
+| `ADMIN_SESSION_SECRET` | Separate random secret used only to sign admin sessions; use at least 32 bytes |
+
+Use unique private values; never add real credentials to `.env.example`, source control, or `NEXT_PUBLIC_*` variables. A missing or invalid setting disables sign-in. `AUTH_SECRET` is a separate server-only secret used for booking idempotency fingerprints, not admin sessions. After changing admin configuration in Vercel, redeploy so the server receives the new values. Sign in at `/admin`; the server issues an eight-hour, HttpOnly, SameSite=Strict cookie that is Secure in production. Login attempts are rate limited.
+
 ## Zoho SMTP configuration
 
 Use the existing private environment keys in `.env.local` and the hosting secret store:
@@ -83,7 +96,7 @@ Services and packages do not require appointment-length configuration or confirm
 
 ## Admin and service setup
 
-Admin APIs require an HTTP-only, `SameSite=Strict` signed session cookie. Sessions expire after eight hours; sign-in uses a MongoDB-backed fixed-window limiter. Seed or reset the administrator from `.env.local` with `npm run seed:admin`; the password is stored as a salted scrypt hash.
+Admin pages and APIs verify the signed session on the server. Cookie-authenticated mutations reject cross-origin requests. Logging out clears the session cookie.
 
 ### Approved catalogue
 
@@ -95,7 +108,7 @@ npm run seed:catalogue
 
 The seed is additive and idempotent: it inserts missing approved services/packages and configures only matching inactive `Setup placeholder` service records. Other existing catalogue records are left unchanged. It never resets collections or changes bookings. Run it separately for each intended Atlas environment. In a production shell, set `CONFIRM_PRODUCTION_CATALOGUE_SEED=yes` before running it. Services do not need appointment-length settings to be booked. Price-pending additional services remain visible as “Price to be confirmed”; an admin must confirm the total with the customer before approval.
 
-Before enabling the seeded catalogue, review existing services in the admin catalogue and compare names, categories, prices, descriptions and booking history with the approved list. Deactivate obsolete services from the admin screen so they are archived (rather than removed when bookings reference them); check that no active package depends on a service you plan to deactivate. Then run the seed and confirm the intended services and package components in `/admin`. The seed does not archive arbitrary old services or overwrite customized services, booking snapshots, customer bookings or administrator accounts.
+Before enabling the seeded catalogue, review existing services in the admin catalogue and compare names, categories, prices, descriptions and booking history with the approved list. Deactivate obsolete services from the admin screen so they are archived (rather than removed when bookings reference them); check that no active package depends on a service you plan to deactivate. Then run the seed and confirm the intended services and package components in `/admin`. The seed does not archive arbitrary old services or overwrite customized services, booking snapshots, customer bookings or authentication configuration.
 
 | Category | Services and approved prices |
 | --- | --- |
@@ -196,11 +209,11 @@ npm run test:integration
 
 ## Database reset and backup
 
-Database resets are destructive. First verify the private `MONGODB_URI` target and take a verified backup with MongoDB Database Tools (`mongodump`) or an approved native export of the application collections. Record collection names and counts, then clear only the application's model-owned collections with `deleteMany({})`; preserve indexes and unrelated collections. Verify each cleared collection is empty and reseed the administrator with `npm run seed:admin`. Keep backups outside the repository and never commit database exports or `.env.local`.
+Database resets are destructive. First verify the private `MONGODB_URI` target and take a verified backup with MongoDB Database Tools (`mongodump`) or an approved native export of the application collections. Record collection names and counts, then clear only the application's model-owned collections with `deleteMany({})`; preserve indexes and unrelated collections. Verify each cleared collection is empty. Admin access is configured through environment variables and does not require seeding or deleting administrator records. Keep backups outside the repository and never commit database exports or `.env.local`.
 
 ## Production configuration
 
-- Set a dedicated production MongoDB URI, replica-set transactions, admin credentials and a random 32+ character `AUTH_SECRET` in the deployment secret store.
+- Set a dedicated production MongoDB URI, replica-set transactions, `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, a random 32+ byte `ADMIN_SESSION_SECRET`, and a separate random 32+ character `AUTH_SECRET` in the deployment secret store.
 - Configure Zoho SMTP, `CONTACT_RECEIVER`, and the public `NEXT_PUBLIC_APP_URL`.
 - Configure HTTPS and a trusted proxy before enabling proxy header trust.
 - Review real service pricing, classifications, descriptions, photos, weekly schedules, breaks and buffers in the admin area.

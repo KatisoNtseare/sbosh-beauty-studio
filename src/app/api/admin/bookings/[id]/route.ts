@@ -26,7 +26,7 @@ async function runTransaction(work: (session: mongoose.ClientSession) => Promise
 }
 
 export async function PATCH(request: Request, { params }: Ctx) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     await connectDb(); const { id } = await params; if (!mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid booking." }, { status: 400 });
     const body = await request.json().catch(() => null);

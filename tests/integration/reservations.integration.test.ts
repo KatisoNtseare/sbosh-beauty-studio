@@ -23,10 +23,9 @@ vi.mock("next/headers", () => ({
 }));
 
 import { connectDb } from "@/lib/mongodb";
-import { adminCookieValue } from "@/lib/admin-auth";
+import { createAdminSessionValue } from "@/lib/admin-auth";
 import { reserveInterval } from "@/lib/reservations";
 import Booking from "@/models/Booking";
-import Admin from "@/models/Admin";
 import Availability from "@/models/Availability";
 import RateLimit from "@/models/RateLimit";
 import ReservationDay from "@/models/ReservationDay";
@@ -56,7 +55,6 @@ const testRunId = randomUUID();
 const integrationLockId = new mongoose.Types.ObjectId("000000000000000000000001");
 const reservationDates: string[] = [];
 const rateLimitIds = new Set<string>();
-const admin = { id: new mongoose.Types.ObjectId().toString(), email: "integration@example.test", name: "Integration Admin" };
 let service: mongoose.HydratedDocument<InstanceType<typeof Service>>;
 let pedicure: mongoose.HydratedDocument<InstanceType<typeof Service>>;
 let repair: mongoose.HydratedDocument<InstanceType<typeof Service>>;
@@ -131,7 +129,6 @@ beforeAll(async () => {
   process.env.ZOHO_SMTP_USER = "integration@example.invalid";
   process.env.ZOHO_SMTP_PASS = "integration-test-only";
   process.env.CONTACT_RECEIVER = "admin@example.invalid";
-  process.env.ADMIN_EMAIL = "admin@example.invalid";
   process.env.CLOUDINARY_CLOUD_NAME = "integration-cloud";
   process.env.CLOUDINARY_API_KEY = "integration-key";
   process.env.CLOUDINARY_API_SECRET = "integration-test-only";
@@ -145,9 +142,9 @@ beforeAll(async () => {
     if (!(error && typeof error === "object" && "code" in error && error.code === 11000)) throw error;
     throw new Error("Another integration run is active or a prior run left a lock in the test database. No records were changed.");
   }
-  sessionState.value = adminCookieValue(admin);
+  sessionState.value = createAdminSessionValue();
   const counts = await Promise.all([
-    Admin.countDocuments(), Booking.countDocuments(), Service.countDocuments(), ServicePackage.countDocuments(), Extra.countDocuments(), Availability.countDocuments(), Counter.countDocuments(),
+    Booking.countDocuments(), Service.countDocuments(), ServicePackage.countDocuments(), Extra.countDocuments(), Availability.countDocuments(), Counter.countDocuments(),
     ReservationDay.countDocuments(), RateLimit.countDocuments(),
   ]);
   if (counts.some((count) => count !== 0)) {
@@ -204,12 +201,12 @@ describe("MongoDB booking and reservation integration", () => {
       ]);
       expect(responses.map((response) => response.status)).toEqual([401, 401, 401, 401, 401]);
     } finally {
-      sessionState.value = adminCookieValue(admin);
+      sessionState.value = createAdminSessionValue();
     }
   });
 
   it("persists recurring schedule edits and reflects them in public appointment availability", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const original = await Availability.findById(availabilityId).lean();
     if (!original) throw new Error("Availability fixture is missing.");
     const updateWeekly = async (weekly: { weekday: number; enabled: boolean; periods: { open: string; close: string }[] }[]) => updateAvailability(new Request("http://localhost/api/admin/availability", {
@@ -446,7 +443,7 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("calculates package prices from current components and snapshots package selections", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const catalogue = await (await getCatalogue()).json();
     const item = catalogue.packages.find((entry: { _id: string }) => entry._id === packageFixture.id);
     expect(item).toMatchObject({ price: 300, priceConfirmed: true });
@@ -482,7 +479,7 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("creates, updates, deactivates and safely archives independent extras", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const key = `custom-${testRunId.slice(0, 8)}`;
     const createdResponse = await createExtra(new Request("http://localhost/api/admin/extras", {
       method: "POST",
@@ -549,7 +546,7 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("does not create setup templates when the public catalogue is viewed", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const [publicResponse] = await Promise.all([getCatalogue()]);
     expect(publicResponse.status).toBe(200);
     expect(await Service.countDocuments({ category: "Setup placeholder" })).toBe(0);
@@ -578,7 +575,7 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("creates a service through the admin API and updates that same record using _id", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const name = `API service ${testRunId}`;
     const createdResponse = await createService(new Request("http://localhost/api/admin/services", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, category: "Nail care", description: "Initial description", price: 80, priceConfirmed: true, displayOrder: 11 }) }));
     expect(createdResponse.status).toBe(201);
@@ -597,12 +594,12 @@ describe("MongoDB booking and reservation integration", () => {
     expect((await updateService(new Request("http://localhost/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "invalid", name, category: "Nail care" }) }))).status).toBe(400);
     sessionState.value = "";
     expect((await updateService(new Request("http://localhost/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: serviceId, name, category: "Nail care" }) }))).status).toBe(401);
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     expect((await createService(new Request("http://localhost/api/admin/services", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, category: "Nail care" }) }))).status).toBe(409);
   });
 
   it("uses the authoritative image response and leaves stored state unchanged when Cloudinary fails", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const uploadRequest = () => {
       const form = new FormData();
       form.set("file", new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], "test.jpg", { type: "image/jpeg" }));
@@ -701,7 +698,7 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("updates packages, validates identifiers and compositions, and archives packages with booking history", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const createdResponse = await createPackage(new Request("http://localhost/api/admin/packages", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: `API-created package ${testRunId}`, description: "Created through admin API", serviceIds: [service.id, pedicure.id], displayOrder: 25, active: true }),
@@ -741,7 +738,7 @@ describe("MongoDB booking and reservation integration", () => {
 
     sessionState.value = "";
     expect((await patch({ id: packageFixture.id, name: "Unauthorized", serviceIds: [service.id, pedicure.id] })).status).toBe(401);
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
 
     const deactivated = await patch({ id: packageFixture.id, name: `Edited package ${testRunId}`, description: "Edited package description", serviceIds: [service.id, pedicure.id], displayOrder: 35, active: false });
     expect(deactivated.status).toBe(200);

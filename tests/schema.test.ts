@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import Booking from "@/models/Booking";
-import Admin from "@/models/Admin";
 import RateLimit from "@/models/RateLimit";
 import ReservationDay from "@/models/ReservationDay";
 import Service from "@/models/Service";
@@ -31,11 +30,5 @@ describe("MongoDB schema safeguards", () => {
   it("starts each booking as pending and expires shared rate-limit buckets", () => {
     expect((Booking.schema.path("status") as unknown as { defaultValue: string }).defaultValue).toBe("PENDING");
     expect(RateLimit.schema.indexes().some(([index, options]) => index.expiresAt === 1 && options.expireAfterSeconds === 0)).toBe(true);
-  });
-
-  it("enforces unique administrator email addresses and excludes password hashes by default", () => {
-    expect(Admin.schema.indexes().some(([index, options]) => index.email === 1 && options.unique === true)).toBe(true);
-    expect(Admin.schema.path("passwordHash").options.select).toBe(false);
-    expect(Admin.schema.path("passwordSalt").options.select).toBe(false);
   });
 });
