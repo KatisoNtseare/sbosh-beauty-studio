@@ -17,20 +17,19 @@ const formatPrice = (item: CatalogueItem) => item.priceConfirmed && typeof item.
 function ServiceImage({ item }: { item: CatalogueItem }) {
   const [src, setSrc] = useState(item.image || defaultCatalogueImage);
   const isFallback = src === defaultCatalogueImage;
-  return <div className={`relative aspect-[4/3] overflow-hidden ${isFallback ? "bg-brand-white" : "bg-soft-pink"}`}>
+  return <div className={`relative aspect-[16/9] overflow-hidden sm:aspect-[4/3] ${isFallback ? "bg-brand-white" : "bg-soft-pink"}`}>
     <Image src={src} alt={item.name} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1280px) 33vw, 25vw" className={isFallback ? "object-contain p-8" : "object-cover transition-transform duration-500 group-hover:scale-[1.035]"} onError={() => setSrc(defaultCatalogueImage)} />
     {!isFallback && <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-charcoal/30 via-transparent to-soft-pink/10 opacity-70" />}
-    <span className="absolute bottom-3 left-3 rounded-full border border-silver/70 bg-surface/90 px-3 py-1 text-[10px] font-semibold text-deep-berry shadow-sm">{item.isPackage ? "Studio package" : "Nail care"}</span>
   </div>;
 }
 
 function ItemCard({ item, onBook, onView, className = "" }: { item: CatalogueItem; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void; className?: string }) {
-  return <article className={`group flex h-[300px] min-w-0 flex-col overflow-hidden rounded-[18px] border bg-surface p-0 shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe sm:h-[410px] sm:rounded-[22px] ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
+  return <article className={`group flex h-[350px] min-w-0 flex-col overflow-hidden rounded-[18px] border bg-surface p-0 shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe sm:h-[410px] sm:rounded-[22px] ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
     <ServiceImage item={item}/>
     <div className="flex flex-1 flex-col p-2 sm:p-4">
       <div className="flex min-h-[2.6rem] items-start justify-between gap-x-1 gap-y-1 sm:min-h-[3.1rem] sm:gap-x-2"><h3 className="line-clamp-2 min-w-0 flex-1 basis-20 font-display text-base font-semibold leading-[1.05] text-deep-berry sm:text-2xl">{item.name}</h3><span className="max-w-full shrink-0 text-right text-[10px] font-bold leading-4 text-deep-berry sm:text-xs">{formatPrice(item)}</span></div>
-      <p className="mt-1 line-clamp-2 min-h-[2.4rem] text-[11px] leading-[1.1rem] text-dark-text/85 sm:mt-2 sm:min-h-[2.9rem] sm:text-[13px] sm:leading-[1.2rem]">{item.description || "A considered treatment from the studio."}</p>
-      {item.components?.length ? <p className="mt-1 line-clamp-2 min-h-[2rem] border-l-2 border-soft-pink pl-1.5 text-[10px] leading-4 text-deep-berry sm:mt-3 sm:min-h-[2.5rem] sm:pl-3 sm:text-xs sm:leading-5">Includes {item.components.map((component) => component.name).join(" + ")}</p> : <div aria-hidden="true" className="min-h-[2rem] sm:min-h-[2.5rem]"/>}
+      <p className="mt-1 line-clamp-2 max-h-[2.2rem] min-h-[2.2rem] overflow-hidden text-[11px] leading-[1.1rem] text-dark-text/85 sm:mt-2 sm:max-h-[2.4rem] sm:min-h-[2.4rem] sm:text-[13px] sm:leading-[1.2rem]">{item.description || "A considered treatment from the studio."}</p>
+      {item.components?.length ? <p className="mt-1 line-clamp-2 max-h-[2rem] min-h-[2rem] overflow-hidden text-[10px] leading-4 text-deep-berry sm:mt-3 sm:max-h-[2.5rem] sm:min-h-[2.5rem] sm:text-xs sm:leading-5">Includes {item.components.map((component) => component.name).join(" + ")}</p> : <div aria-hidden="true" className="min-h-[2rem] sm:min-h-[2.5rem]"/>}
       <div className="mt-auto grid grid-cols-2 gap-2 border-t border-pale-blush pt-3">
         <button type="button" onClick={() => onView(item)} aria-label={`View more details for ${item.name}`} title="View more" className="inline-flex min-h-9 min-w-0 items-center justify-center gap-1 rounded-lg border border-brand-pink/35 bg-surface px-1 text-[10px] font-semibold text-deep-berry transition-colors hover:border-brand-pink hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry sm:min-h-10 sm:gap-2 sm:rounded-xl sm:px-2 sm:text-xs">
           <FiEye aria-hidden="true" className="size-4 shrink-0" />
@@ -77,9 +76,9 @@ function CardRail({ title, items, onBook, onView }: { title: string; items: Cata
     rail.scrollBy({ left: direction * Math.max(rail.clientWidth * 0.82, 240), behavior });
   }
 
-  return <div className="relative -mx-5 min-w-0 sm:-mx-6 md:mx-0">
-    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-hidden overscroll-x-contain px-0 pb-7 pt-2 scroll-smooth [scroll-padding-inline:0] focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry md:px-1 md:[scroll-padding-inline:0.25rem]">
-      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[38%] min-w-[7rem] max-w-[12rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
+  return <div className="relative min-w-0">
+    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain px-1.5 pb-7 pt-2 scroll-smooth [scroll-padding-inline:0.375rem] focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry md:gap-4 md:px-10 md:[scroll-padding-inline:2.5rem]">
+      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[82%] min-w-[17rem] max-w-[22rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
     </div>
     {scrollState.overflow && <div className="pointer-events-none absolute inset-y-2 left-0 right-0 hidden items-center justify-between md:flex">
       <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="pointer-events-auto ml-[-0.35rem] grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
@@ -161,7 +160,7 @@ function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClos
         <h2 className="mt-3 font-display text-4xl font-semibold leading-tight text-deep-berry sm:text-5xl lg:text-6xl">{item.name}</h2>
         <p className="mt-4 text-xl font-bold text-deep-berry">{formatPrice(item)}</p>
         <p className="mt-5 max-w-2xl whitespace-pre-line text-sm leading-7 text-dark-text/90 sm:text-base">{item.fullDescription || item.description || "A considered treatment from the studio."}</p>
-        {item.components?.length ? <div className="mt-7 rounded-2xl border border-pale-blush bg-soft-pink p-5"><h3 className="text-sm font-semibold text-deep-berry">Included in this package</h3><ul className="mt-3 space-y-2 text-sm text-dark-text/90">{item.components.map((component, index) => <li key={`${component.name}-${index}`} className="flex gap-2"><span aria-hidden="true" className="text-deep-berry">✦</span>{component.name}</li>)}</ul></div> : null}
+        {item.components?.length ? <div className="mt-7"><h3 className="text-sm font-semibold text-deep-berry">Included in this package</h3><ul className="mt-3 space-y-2 text-sm text-dark-text/90">{item.components.map((component) => <li key={component.name}>{component.name}</li>)}</ul></div> : null}
         <p className="mt-7 text-xs leading-5 text-dark-text/75">Final prices and appointment times follow the studio’s current booking details.</p>
         <div className="mt-7 grid gap-3 sm:grid-cols-2">
           <button type="button" onClick={() => { onClose(); onBook(item); }} className="min-h-12 rounded-xl bg-strong-pink px-5 text-sm font-semibold text-charcoal transition-colors hover:bg-raised-surface hover:text-silver">{item.isPackage ? "Book this package" : "Book this service"}</button>
