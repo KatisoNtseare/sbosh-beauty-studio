@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
 import { FiChevronLeft, FiChevronRight, FiEye, FiShoppingBag } from "react-icons/fi";
@@ -24,8 +24,8 @@ function ServiceImage({ item }: { item: CatalogueItem }) {
   </div>;
 }
 
-function ItemCard({ item, onBook, onView }: { item: CatalogueItem; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void }) {
-  return <article className={`group flex h-full flex-col overflow-hidden rounded-[22px] border bg-surface shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-luxe ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"}`}>
+function ItemCard({ item, onBook, onView, className = "" }: { item: CatalogueItem; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void; className?: string }) {
+  return <article className={`group flex h-full min-w-0 flex-col overflow-hidden rounded-[22px] border bg-surface shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
     <ServiceImage item={item}/>
     <div className="flex flex-1 flex-col p-3 sm:p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1"><h3 className="min-w-0 flex-1 basis-20 font-display text-xl font-semibold leading-[1.05] text-deep-berry sm:text-2xl">{item.name}</h3><span className="max-w-full text-right text-[11px] font-bold leading-4 text-deep-berry sm:text-xs">{formatPrice(item)}</span></div>
@@ -43,6 +43,53 @@ function ItemCard({ item, onBook, onView }: { item: CatalogueItem; onBook: (item
       </div>
     </div>
   </article>;
+}
+
+function CardRail({ title, items, onBook, onView }: { title: string; items: CatalogueItem[]; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void }) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const [scrollState, setScrollState] = useState({ left: false, right: false, overflow: false });
+  const updateScrollState = useCallback(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const maxScroll = rail.scrollWidth - rail.clientWidth;
+    const nextState = { left: rail.scrollLeft > 1, right: maxScroll - rail.scrollLeft > 1, overflow: maxScroll > 1 };
+    setScrollState((current) => current.left === nextState.left && current.right === nextState.right && current.overflow === nextState.overflow ? current : nextState);
+  }, []);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    updateScrollState();
+    window.addEventListener("resize", updateScrollState);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateScrollState);
+    observer?.observe(rail);
+    Array.from(rail.children).forEach((child) => observer?.observe(child));
+    return () => {
+      window.removeEventListener("resize", updateScrollState);
+      observer?.disconnect();
+    };
+  }, [items.length, updateScrollState]);
+
+  function scrollRail(direction: -1 | 1) {
+    const rail = railRef.current;
+    if (!rail) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+    rail.scrollBy({ left: direction * Math.max(rail.clientWidth * 0.82, 240), behavior });
+  }
+
+  return <div className="relative min-w-0">
+    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-hidden overscroll-x-contain px-1 pb-7 pt-2 scroll-smooth focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
+      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[84%] min-w-[16rem] max-w-[22rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
+    </div>
+    {scrollState.overflow && <div className="mt-[-1rem] hidden justify-end gap-2 pb-1 md:flex">
+      <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="grid size-10 place-items-center rounded-full border border-soft-border bg-surface text-deep-berry shadow-sm transition-colors hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+        <FiChevronLeft aria-hidden="true" size={18}/>
+      </button>
+      <button type="button" onClick={() => scrollRail(1)} disabled={!scrollState.right} aria-label={`Scroll ${title} cards right`} className="grid size-10 place-items-center rounded-full border border-soft-border bg-surface text-deep-berry shadow-sm transition-colors hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+        <FiChevronRight aria-hidden="true" size={18}/>
+      </button>
+    </div>}
+  </div>;
 }
 
 function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClose: () => void; onBook: (item: CatalogueItem) => void }) {
@@ -160,7 +207,7 @@ export default function ServicesSection() {
       {error ? <p role="alert" className="border-y border-error/50 py-6 text-sm">{error}</p> : !loaded ? <p aria-live="polite" className="border-y border-soft-border py-6 text-sm text-dark-text/70">Loading the service menu…</p> : <>
         {sections.map((section) => <section id={section.title.toLowerCase().replaceAll(" ", "-")} key={section.title} className={`scroll-mt-36 border-t py-8 md:py-10 ${section.title === "Combination Packages" ? "border-brand-pink/35" : "border-pale-blush"}`}>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><h3 className="font-display text-4xl font-semibold text-deep-berry md:text-5xl">{section.title}</h3><span className="rounded-full bg-surface px-3 py-1 text-xs text-deep-berry/75">{section.items.length} {section.items.length === 1 ? "service" : "services"}</span></div>
-          {section.items.length ? <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">{section.items.map((item) => <ItemCard key={item._id} item={item} onBook={book} onView={setSelectedItem}/>)}</div> : <p className="rounded-xl border border-dashed border-brand-pink/35 bg-surface/70 px-4 py-3 text-sm text-dark-text/70">The studio is updating this part of the menu. Please check back soon.</p>}
+          {section.items.length ? <CardRail title={section.title} items={section.items} onBook={book} onView={setSelectedItem}/> : <p className="rounded-xl border border-dashed border-brand-pink/35 bg-surface/70 px-4 py-3 text-sm text-dark-text/70">The studio is updating this part of the menu. Please check back soon.</p>}
         </section>)}
       </>}
       <div className="mt-8 flex flex-wrap items-center justify-between gap-4 text-xs text-dark-text/70"><span>Need help choosing? Contact the studio before booking.</span><Link href="/cart" className="font-semibold text-deep-berry underline decoration-brand-pink/40 underline-offset-4">Start an appointment request</Link></div>
