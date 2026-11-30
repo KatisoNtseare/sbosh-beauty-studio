@@ -76,15 +76,15 @@ function CardRail({ title, items, onBook, onView }: { title: string; items: Cata
     rail.scrollBy({ left: direction * Math.max(rail.clientWidth * 0.82, 240), behavior });
   }
 
-  return <div className="relative min-w-0">
-    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain px-1.5 pb-7 pt-2 scroll-smooth [scroll-padding-inline:0.375rem] focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry md:gap-4 md:px-10 md:[scroll-padding-inline:2.5rem]">
+  return <div className="relative -mx-5 min-w-0 sm:-mx-6 md:-mx-12 xl:-mx-16">
+    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain px-3 pb-7 pt-2 scroll-smooth [scroll-padding-inline:0.75rem] focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
       {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[82%] min-w-[17rem] max-w-[22rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
     </div>
-    {scrollState.overflow && <div className="pointer-events-none absolute inset-y-2 left-0 right-0 hidden items-center justify-between md:flex">
-      <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="pointer-events-auto ml-[-0.35rem] grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+    {scrollState.overflow && <div className="pointer-events-none absolute inset-y-2 left-3 right-3 hidden items-center justify-between md:flex">
+      <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="pointer-events-auto grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
         <FiChevronLeft aria-hidden="true" size={18}/>
       </button>
-      <button type="button" onClick={() => scrollRail(1)} disabled={!scrollState.right} aria-label={`Scroll ${title} cards right`} className="pointer-events-auto mr-[-0.35rem] grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+      <button type="button" onClick={() => scrollRail(1)} disabled={!scrollState.right} aria-label={`Scroll ${title} cards right`} className="pointer-events-auto grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
         <FiChevronRight aria-hidden="true" size={18}/>
       </button>
     </div>}
