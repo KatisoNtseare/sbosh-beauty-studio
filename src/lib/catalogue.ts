@@ -106,7 +106,7 @@ async function loadSelectedExtras(selections: ExtraSelection[]) {
   if (selections.some((selection) => !selection || typeof selection.extraId !== "string" || !mongoose.isValidObjectId(selection.extraId))) throw new Error("An extra selection is invalid.");
   const normalizedSelections = selections.map((selection) => ({ ...selection, extraId: selection.extraId.toLowerCase() }));
   const extras = normalizedSelections.length
-    ? await Extra.find({ _id: { $in: normalizedSelections.map((selection) => selection.extraId) }, active: true }).lean()
+    ? await Extra.find({ _id: { $in: normalizedSelections.map((selection) => selection.extraId) }, active: true, unitPrice: { $type: "number", $gt: 0 } }).lean()
     : [];
   const catalogue: CatalogueExtra[] = extras.map((extra) => ({
     _id: String(extra._id), key: extra.key, name: extra.name, unitPrice: extra.unitPrice, method: extra.method,

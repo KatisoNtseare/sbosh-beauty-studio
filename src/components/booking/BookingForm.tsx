@@ -12,7 +12,8 @@ import { todayInSalon } from "@/lib/timezone";
 import { buildAvailabilityRequestUrl } from "@/lib/availability-request";
 import { addCartEntry, getCartSnapshot, getServerCartSnapshot, saveCart, subscribeCart, type CartEntry } from "@/lib/cart";
 
-type Extra = { _id: string; key: string; name: string; description?: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN" };
+type ExtraImage = { id: string; url: string; publicId?: string; alt: string; isPrimary: boolean; displayOrder: number };
+type Extra = { _id: string; key: string; name: string; description?: string; fullDescription?: string; image?: string; images?: ExtraImage[]; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN" };
 type CatalogueItem = { _id: string; name: string; description: string; fullDescription?: string; image: string; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; components?: { name: string }[] };
 type BookingResult = { reference: string; status: string; totalPrice: number | null; priceNeedsConfirmation: boolean; customerEmailSent: boolean; preferredDate: string; preferredTime: string; items: { name: string; price?: number; priceConfirmed: boolean }[]; extras: { name: string; method: string; quantity: number; unitPrice: number; subtotal: number }[] };
 type CartLine = { entry: CartEntry; item?: CatalogueItem };
@@ -204,10 +205,18 @@ export default function BookingForm() {
         {!extras.length ? <p className="rounded-xl bg-soft-pink p-4 text-sm text-dark-text/70">There are no extras available right now.</p> : <div className="divide-y divide-soft-border">
           {extras.map((extra) => {
             const quantity = extraQuantities[extra._id] || 0;
-            return <div key={extra._id} className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-center">
-              <label htmlFor={`extra-${extra._id}`} className="text-sm font-semibold text-deep-berry">{extra.name}<span className="mt-1 block text-xs font-normal text-dark-text/70">R{extra.unitPrice} {methodLabel(extra)}{extra.description ? ` · ${extra.description}` : ""}</span></label>
+            const hasImage = Boolean(extra.images?.length);
+            return <div key={extra._id} className={`grid gap-3 py-4 sm:items-center ${hasImage ? "sm:grid-cols-[56px_minmax(0,1fr)_110px_auto]" : "sm:grid-cols-[minmax(0,1fr)_110px_auto]"}`}>
+              {hasImage && <div className="relative size-14 overflow-hidden rounded-xl border border-soft-border bg-pale-blush">
+                <Image src={extra.image || extra.images?.find((image) => image.isPrimary)?.url || defaultCatalogueImage} alt={extra.images?.find((image) => image.isPrimary)?.alt || extra.name} fill sizes="56px" className="object-cover"/>
+              </div>}
+              <div className="min-w-0">
+                <label htmlFor={`extra-${extra._id}`} className="text-sm font-semibold text-deep-berry">{extra.name}</label>
+                <p className="mt-1 text-xs text-dark-text/70">R{extra.unitPrice} {methodLabel(extra)}{extra.description ? ` · ${extra.description}` : ""}</p>
+                {extra.fullDescription && <details className="mt-1 text-xs text-dark-text/70"><summary className="w-fit cursor-pointer font-medium text-deep-berry">More about this extra</summary><p className="mt-1 leading-5">{extra.fullDescription}</p></details>}
+              </div>
               <input id={`extra-${extra._id}`} type="number" inputMode="numeric" min={0} max={10} step={1} value={quantity || ""} placeholder="0" aria-label={`${extra.name} quantity`} onChange={(event) => updateExtra(extra, event.target.value)} className="h-11 w-full rounded-lg border border-soft-border bg-surface px-3 text-sm"/>
-              <p className="text-sm font-semibold text-deep-berry sm:min-w-24 sm:text-right">{quantity ? `R${quantity * extra.unitPrice}` : "R0"}</p>
+              <p className="text-sm font-semibold text-deep-berry sm:min-w-24 sm:text-right"><span className="sr-only">Subtotal </span>R{quantity * extra.unitPrice}</p>
             </div>;
           })}
         </div>}

@@ -31,10 +31,11 @@ export async function POST(request: Request, { params }: Context) {
     await connectDb();
     const service = await Service.findById(id);
     if (!service) return Response.json({ error: "Service not found." }, { status: 404 });
-    uploaded = await uploadServiceImageToCloudinary(file);
     const current = normalizeServiceImages(service.toObject());
     const previousPrimary = current.find((image) => image.isPrimary)!;
     const gallery = current.filter((image) => !image.isPrimary);
+    if (!isDefaultServiceImage(previousPrimary) && gallery.length >= 2) return Response.json({ error: "Remove a gallery image before replacing the primary image." }, { status: 400 });
+    uploaded = await uploadServiceImageToCloudinary(file);
     if (!isDefaultServiceImage(previousPrimary)) {
       const nextOrder = Math.max(0, ...gallery.map((image) => image.displayOrder)) + 1;
       gallery.push({ ...previousPrimary, isPrimary: false, displayOrder: nextOrder });

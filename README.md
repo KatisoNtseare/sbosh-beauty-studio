@@ -98,31 +98,44 @@ Services and packages do not require appointment-length configuration or confirm
 
 Admin pages and APIs verify the signed session on the server. Cookie-authenticated mutations reject cross-origin requests. Logging out clears the session cookie.
 
-### Approved catalogue
+### Catalogue data and seed
 
-Populate a development or production application's catalogue once from its own `MONGODB_URI`:
+The catalogue seed targets only the application's `MONGODB_URI`. It defaults to a read-only dry run:
 
 ```powershell
 npm run seed:catalogue
 ```
 
-The seed is additive and idempotent: it inserts missing approved services/packages and configures only matching inactive `Setup placeholder` service records. Other existing catalogue records are left unchanged. It never resets collections or changes bookings. Run it separately for each intended Atlas environment. In a production shell, set `CONFIRM_PRODUCTION_CATALOGUE_SEED=yes` before running it. Services do not need appointment-length settings to be booked. Price-pending additional services remain visible as “Price to be confirmed”; an admin must confirm the total with the customer before approval.
+Review the report and confirm the database before applying. `--apply` is required for writes to a local MongoDB instance:
 
-Before enabling the seeded catalogue, review existing services in the admin catalogue and compare names, categories, prices, descriptions and booking history with the approved list. Deactivate obsolete services from the admin screen so they are archived (rather than removed when bookings reference them); check that no active package depends on a service you plan to deactivate. Then run the seed and confirm the intended services and package components in `/admin`. The seed does not archive arbitrary old services or overwrite customized services, booking snapshots, customer bookings or authentication configuration.
+```powershell
+npm run seed:catalogue -- --apply
+```
 
-| Category | Services and approved prices |
+Applying to **any remote MongoDB target** (including Atlas development), or with `NODE_ENV=production`, requires both an explicit flag and environment confirmation:
+
+```powershell
+$env:CONFIRM_PRODUCTION_CATALOGUE_SEED = "yes"
+npm run seed:catalogue -- --apply --confirm-production
+```
+
+The repeatable seed updates the specifically managed services and extras in place, preserving their IDs, package references and historical booking snapshots. It inserts missing managed records, safely renames the prior `Plain Set`, `Ombré Set`, `French Set`, `Plain Gel Set` and `Buff N' Shine` records, and configures inactive setup placeholders. Other existing services and package records are preserved; packages continue to calculate their price from current service prices. The seed never deletes collections or bookings. Back up the intended database before applying, and do not run it until the report confirms the correct target.
+
+| Category | Services and prices |
 | --- | --- |
-| Acrylic Nail Sets | Plain Set R150 · Ombré Set R170 · French Set R190 |
-| Gel Nail Sets | Plain Gel Set R110 · Gel French Set R130 |
-| Pedicures | Plain Pedicure R110 · French Pedicure R130 · Plain Gel Pedicure R100 · Gel French Pedicure R120 |
-| Nail Care | Buff N' Shine R70 |
+| Acrylic Nail Sets | Plain Short Set R150 · Plain Medium Set R180 · Plain Long & Extra Long Set R200 · Ombré R230 · French R250 |
+| Gel Nail Sets | Plain Gel X Set R140 · Plain Gel Overlay R130 · Gel French Set R130 |
+| Pedicures | Plain Pedicure R120 · French Pedicure R150 · Plain Gel Pedicure R100 · Gel French Pedicure R120 |
+| Nail Care | Buff & Shine R100 |
 | Additional Services | Acrylic Infills, Acrylic Removal / Soak-Off, Gel Removal and Nail Repair - prices to be confirmed |
 
-Extras live in their own `extras` collection and are managed independently under **Admin → Services → Extras**. Admins can add, edit, activate, deactivate or remove extras without editing services. The initial catalogue seeds Nail Art (Gems/Rhinestones) R15 per nail, Chrome R20 per nail, 3D Effect R30 per design and Marble Effect R10 per design; these values are database seed data, not hardcoded booking UI options. Customers can choose any active extra with any service or package. The server validates the extra and quantity and calculates all prices; browser-submitted prices are ignored.
+Extras live in their own `extras` collection and are managed independently under **Admin → Services → Extras**. Admins can create, view, edit, activate, deactivate or remove extras without editing services. The seeded prices are Nail Art R10 per nail, Rhinestones R10 per nail, Chrome R10 per nail and 3D Effect R15 per design. Marble Effect has no supplied price, so it remains inactive and unpriced until configured. These are database records, not hardcoded booking UI options. Customers can choose any active, priced extra with any service or package. The server validates the extra and quantity and calculates all prices; browser-submitted prices are ignored.
 
-The five initial combinations are Plain Set + Plain Pedicure (R260), Ombré Set + Plain Pedicure (R280), French Set + French Pedicure (R320), Plain Gel Set + Plain Gel Pedicure (R210), and Gel French Set + Gel French Pedicure (R250). Package prices are calculated from current component prices, with no discount or separate package price field. Edit services, images and active state under **Admin → Services**; manage packages and extras in their own sections. Services without an uploaded photo use the studio logo placeholder.
+The five initial combinations are Plain Short Set + Plain Pedicure (R270), Ombré + Plain Pedicure (R350), French + French Pedicure (R400), Plain Gel X Set + Plain Gel Pedicure (R240), and Gel French Set + Gel French Pedicure (R250). Package prices are calculated from current component prices, with no discount or separate package price field. Edit services, images and active state under **Admin → Services**; manage packages and extras in their own sections.
 
-Each service has one primary image and may have ordered gallery images. The admin editor can upload several photos, promote a gallery photo to primary, change unique positive gallery order numbers, and remove images. The previous primary is retained in the gallery when another image is promoted. The public service cards continue to use the primary image; the service details view shows the large selected photo with a vertical thumbnail rail on desktop and a horizontally scrollable thumbnail strip on mobile. Legacy services with only `image` and `imagePublicId` are normalized as a primary image when read; their existing image is preserved without a data migration.
+Each service supports one primary image and up to two ordered gallery images. The customer-facing catalogue uses local files in `public/data/services_images/`; these static images are not uploaded to Cloudinary. The admin editor can upload/manage service photos, promote a gallery photo to primary, change gallery order and remove images. Existing service gallery behavior is retained for Cloudinary images. Services without a verified photo use the studio logo placeholder rather than an unrelated photograph. The long-set photos are explicitly identified as length examples, and the ombré gallery uses only the supplied verified ombré photo.
+
+Extras also support optional local primary/gallery images and full descriptions. The extra editor previews images, changes the primary and gallery order, and removes images without linking extras to services. Missing/unverified photos are left empty. Legacy services with only `image` and `imagePublicId` are normalized as a primary image when read; their existing image is preserved without a data migration.
 
 Services and packages with booking history or package references are archived instead of deleted. Each booking keeps the service/package name, component prices, extra quantities, per-unit prices and total as a snapshot; later catalogue edits do not change existing booking records. Extras referenced by historical bookings are archived on removal, preserving every booking snapshot.
 

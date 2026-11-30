@@ -1,0 +1,90 @@
+{
+  "validatedImages": 16,
+  "uploaded": [],
+  "reused": [
+    "IMG-20261122-WA0014.jpg",
+    "IMG-20261027-WA0010.jpg",
+    "IMG-20261122-WA0015.jpg",
+    "IMG-20261027-WA0005.jpg",
+    "IMG-20261122-WA0011.jpg",
+    "IMG-20261122-WA0012.jpg",
+    "IMG-20261122-WA0009.jpg",
+    "IMG-20261122-WA0008.jpg",
+    "IMG-20261027-WA0008.jpg",
+    "IMG-20261027-WA0003.jpg",
+    "IMG-20261122-WA0013.jpg",
+    "IMG-20261122-WA0010.jpg",
+    "IMG-20261122-WA0007.jpg",
+    "IMG-20261027-WA0024.jpg",
+    "IMG-20261122-WA0016.jpg",
+    "IMG-20261027-WA0004.jpg"
+  ],
+  "failed": [],
+  "folder": "sbosh-beauty-studio/services",
+  "assignments": [
+    {
+      "catalogue": "service:Plain Medium Set",
+      "images": [
+        "IMG-20261122-WA0011.jpg"
+      ]
+    },
+    {
+      "catalogue": "service:Ombré",
+      "images": [
+        "IMG-20261027-WA0005.jpg"
+      ]
+    },
+    {
+      "catalogue": "service:French",
+      "images": [
+        "IMG-20261122-WA0012.jpg",
+        "IMG-20261122-WA0007.jpg",
+        "IMG-20261027-WA0010.jpg"
+      ]
+    },
+    {
+      "catalogue": "service:Plain Pedicure",
+      "images": [
+        "IMG-20261027-WA0004.jpg",
+        "IMG-20261122-WA0016.jpg"
+      ]
+    },
+    {
+      "catalogue": "service:French Pedicure",
+      "images": [
+        "IMG-20261122-WA0010.jpg",
+        "IMG-20261027-WA0003.jpg"
+      ]
+    },
+    {
+      "catalogue": "service:Plain Gel X Set",
+      "images": [
+        "IMG-20261122-WA0009.jpg"
+      ]
+    },
+    {
+      "catalogue": "service:Plain Gel Overlay",
+      "images": [
+        "IMG-20261122-WA0011.jpg"
+      ]
+    },
+    {
+      "catalogue": "extra:Nail Art",
+      "images": [
+        "IMG-20261122-WA0015.jpg",
+        "IMG-20261027-WA0008.jpg",
+        "IMG-20261122-WA0013.jpg"
+      ]
+    },
+    {
+      "catalogue": "extra:3D Effect",
+      "images": [
+        "IMG-20261122-WA0014.jpg"
+      ]
+    }
+  ],
+  "unassigned": [
+    "IMG-20261122-WA0008.jpg",
+    "IMG-20261027-WA0024.jpg"
+  ]
+}

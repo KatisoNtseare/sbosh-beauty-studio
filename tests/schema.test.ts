@@ -15,6 +15,9 @@ describe("MongoDB schema safeguards", () => {
     expect(ServicePackage.schema.indexes().some(([index, options]) => index.name === 1 && options.unique === true)).toBe(true);
     expect(Extra.schema.indexes().some(([index, options]) => index.key === 1 && options.unique === true)).toBe(true);
     expect(Extra.schema.indexes().some(([index, options]) => index.nameNormalized === 1 && options.unique === true)).toBe(true);
+    expect(Extra.schema.path("unitPrice")?.options.required).not.toBe(true);
+    expect(Extra.schema.path("fullDescription")).toBeDefined();
+    expect(Extra.schema.path("images")).toBeDefined();
     expect(Service.schema.path("extras")).toBeUndefined();
     expect(Booking.schema.path("extras")?.schema?.path("extraId")).toBeDefined();
     expect(Service.schema.path("durationConfirmed")?.options.select).toBe(false);

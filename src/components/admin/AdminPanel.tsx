@@ -11,6 +11,7 @@ import { businessProfile, defaultCatalogueImage } from "@/lib/brand";
 import { calculateBookingStats } from "@/lib/admin-stats";
 import AdminModal from "@/components/admin/AdminModal";
 import { isDefaultServiceImage, type ServiceImage } from "@/lib/service-images";
+import { isLocalCatalogueImagePath } from "@/lib/catalogue-image-paths";
 
 type Booking = {
   _id: string; reference: string; customer: { name: string; phone?: string; email?: string };
@@ -25,7 +26,9 @@ type Period = { open: string; close: string };
 type Day = { weekday: number; enabled: boolean; periods: Period[] };
 type TimeBlock = { start: string; end: string };
 type BlockedPeriod = TimeBlock & { date: string };
-type AdminExtra = { _id: string; key: string; name: string; description: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN"; displayOrder: number; active: boolean };
+type AdminExtraImage = { _id?: string; id?: string; url: string; publicId?: string; alt: string; isPrimary: boolean; displayOrder: number };
+type AdminExtra = { _id: string; key: string; name: string; description: string; fullDescription: string; image: string; images: AdminExtraImage[]; unitPrice?: number; method: "PER_NAIL" | "PER_DESIGN"; displayOrder: number; active: boolean };
+const normalizeAdminExtra = (extra: AdminExtra): AdminExtra => ({ ...extra, fullDescription: extra.fullDescription ?? "", image: extra.image ?? defaultCatalogueImage, images: extra.images ?? [] });
 type AdminService = { _id: string; name: string; description: string; fullDescription: string; image: string; imagePublicId: string; images: ServiceImage[]; priceLabel: string; price?: number; priceConfirmed: boolean; minimumPrice?: number; maximumPrice?: number; classification: "LASHES" | "NAILS" | "TOES" | "GENERAL"; category: string; displayOrder: number; active: boolean };
 type AdminPackage = { _id: string; name: string; description: string; serviceIds: string[]; displayOrder: number; active: boolean };
 
@@ -39,7 +42,7 @@ const secondaryBtn = "min-h-11 rounded-xl border border-soft-border bg-surface p
 const blankPeriod = (): Period => ({ open: "09:00", close: "17:30" });
 const blankWeekly = (): Day[] => dayNames.map((_, weekday) => ({ weekday, enabled: true, periods: [blankPeriod()] }));
 const blankService = (): Omit<AdminService, "_id"> => ({ name: "", description: "", fullDescription: "", image: defaultCatalogueImage, imagePublicId: "", images: [], priceLabel: "", category: "Acrylic Nail Sets", classification: "NAILS", priceConfirmed: false, displayOrder: 0, active: true });
-const blankExtra = (): Omit<AdminExtra, "_id"> => ({ key: "", name: "", description: "", unitPrice: 1, method: "PER_NAIL", displayOrder: 0, active: true });
+const blankExtra = (): Omit<AdminExtra, "_id"> => ({ key: "", name: "", description: "", fullDescription: "", image: defaultCatalogueImage, images: [], unitPrice: undefined, method: "PER_NAIL", displayOrder: 0, active: true });
 const sidebarChangeEvent = "sbosh-admin-sidebar-change";
 
 function subscribeSidebar(listener: () => void) {
@@ -554,6 +557,11 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
 
   async function uploadGalleryImages(files: File[]) {
     if (!editingService || !files.length || imageLock.current || serviceLock.current) return;
+    const remainingSlots = Math.max(0, 3 - (serviceDraft?.images.length ?? 0));
+    if (files.length > remainingSlots) {
+      onError(`A service can have one primary image and up to two gallery images. Select no more than ${remainingSlots} additional photo${remainingSlots === 1 ? "" : "s"}.`);
+      return;
+    }
     imageLock.current = true;
     setGalleryOperation("upload");
     onError("");
@@ -706,8 +714,8 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
         <ServiceFields value={serviceDraft} onChange={(patch) => setServiceDraft((current) => current ? { ...current, ...patch } : current)}/>
         <section aria-label="Service image gallery" className="mt-5 rounded-2xl border border-soft-border bg-pale-blush/60 p-4 sm:p-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
-            <div><p className="text-sm font-semibold text-deep-berry">Service image gallery</p><p className="mt-1 text-xs leading-5 text-dark-text/70">The primary image appears first. Add photos, choose a primary, or set gallery order.</p></div>
-            <label className={`${secondaryBtn} inline-flex cursor-pointer items-center gap-2 ${galleryOperation ? "pointer-events-none opacity-50" : ""}`}><FiUpload aria-hidden="true"/>{galleryOperation === "upload" ? "Uploading…" : "Add photos"}<input type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={Boolean(galleryOperation) || saving} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void uploadGalleryImages(files); }} className="sr-only"/></label>
+            <div><p className="text-sm font-semibold text-deep-berry">Service image gallery</p><p className="mt-1 text-xs leading-5 text-dark-text/70">The primary image appears first. Add up to two supporting photos, choose a primary, or set gallery order.</p></div>
+            <label className={`${secondaryBtn} inline-flex cursor-pointer items-center gap-2 ${galleryOperation || imageList.length >= 3 ? "pointer-events-none opacity-50" : ""}`}><FiUpload aria-hidden="true"/>{galleryOperation === "upload" ? "Uploading…" : "Add photos"}<input type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={Boolean(galleryOperation) || saving || imageList.length >= 3} onChange={(event) => { const files = Array.from(event.currentTarget.files ?? []); event.currentTarget.value = ""; void uploadGalleryImages(files); }} className="sr-only"/></label>
           </div>
           {imageList.length ? <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
             {imageList.map((image) => {
@@ -760,29 +768,102 @@ function ExtraEditor({ onMessage, onError }: { onMessage: (message: string) => v
   const [modalOpen, setModalOpen] = useState(false);
   const [selected, setSelected] = useState<AdminExtra | null>(null);
   const [draft, setDraft] = useState(blankExtra());
+  const [newImagePath, setNewImagePath] = useState("");
+  const [newImageFile, setNewImageFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingExtra, setDeletingExtra] = useState<AdminExtra | null>(null);
   const [deleting, setDeleting] = useState(false);
   const saveLock = useRef(false);
+  function updateExtraImages(images: AdminExtraImage[]) {
+    const primary = images.find((image) => image.isPrimary);
+    setDraft((current) => ({ ...current, images, image: primary?.url ?? defaultCatalogueImage }));
+  }
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/api/admin/extras", { signal: controller.signal }).then(responseData).then((data) => setExtras(data.extras ?? [])).catch((reason: Error) => { if (!controller.signal.aborted) onError(reason.message); }).finally(() => { if (!controller.signal.aborted) setLoaded(true); });
+    void fetch("/api/admin/extras", { signal: controller.signal }).then(responseData).then((data) => setExtras((data.extras ?? []).map(normalizeAdminExtra))).catch((reason: Error) => { if (!controller.signal.aborted) onError(reason.message); }).finally(() => { if (!controller.signal.aborted) setLoaded(true); });
     return () => controller.abort();
   }, [onError]);
 
   function openCreate() {
     setSelected(null);
     setDraft({ ...blankExtra(), displayOrder: extras.length * 10 });
+    setNewImagePath("");
+    setNewImageFile(null);
     setModalOpen(true);
   }
   function openEdit(extra: AdminExtra) {
-    setSelected(extra);
-    setDraft({ ...extra });
+    const normalized = normalizeAdminExtra(extra);
+    setSelected(normalized);
+    setDraft({ ...normalized });
+    setNewImagePath("");
+    setNewImageFile(null);
     setModalOpen(true);
   }
   function closeEditor() {
     setModalOpen(false);
     setSelected(null);
+    setNewImagePath("");
+    setNewImageFile(null);
+  }
+  function addExtraImage() {
+    const url = newImagePath.trim();
+    if (!isLocalCatalogueImagePath(url)) {
+      onError("Use a local image path such as /data/services_images/filename.jpg.");
+      return;
+    }
+    if (draft.images.some((image) => image.url === url)) {
+      onError("That image is already in this extra's gallery.");
+      return;
+    }
+    if (draft.images.length >= 3) {
+      onError("An extra can have one primary image and up to two supporting images.");
+      return;
+    }
+    const first = draft.images.length === 0;
+    updateExtraImages([...draft.images, {
+      url,
+      alt: draft.name,
+      isPrimary: first,
+      displayOrder: first ? 0 : draft.images.filter((image) => !image.isPrimary).length + 1,
+    }]);
+    setNewImagePath("");
+    onError("");
+  }
+  async function uploadExtraImage() {
+    if (!selected || !newImageFile) { onError("Choose an image file first. Save a new extra before uploading its gallery images."); return; }
+    if (draft.images.length >= 3) { onError("An extra can have one primary image and up to two supporting images."); return; }
+    setSaving(true); onError("");
+    try {
+      const form = new FormData(); form.set("file", newImageFile);
+      const data = await responseData(await fetch(`/api/admin/extras/${selected._id}/images`, { method: "POST", body: form }));
+      const saved = normalizeAdminExtra(data.extra);
+      setDraft(saved); setExtras((current) => current.map((item) => item._id === saved._id ? saved : item)); setNewImageFile(null);
+      onMessage("Extra image uploaded.");
+    } catch (reason) { onError(reason instanceof Error ? reason.message : "Extra image could not be uploaded."); }
+    finally { setSaving(false); }
+  }
+  function promoteExtraImage(url: string) {
+    const selectedImage = draft.images.find((image) => image.url === url);
+    if (!selectedImage || selectedImage.isPrimary) return;
+    const previousPrimary = draft.images.find((image) => image.isPrimary);
+    const gallery = draft.images.filter((image) => !image.isPrimary && image.url !== url);
+    if (previousPrimary) gallery.push(previousPrimary);
+    updateExtraImages([
+      { ...selectedImage, isPrimary: true, displayOrder: 0 },
+      ...gallery.map((image, index) => ({ ...image, isPrimary: false, displayOrder: index + 1 })),
+    ]);
+  }
+  function removeExtraImage(url: string) {
+    const remaining = draft.images.filter((image) => image.url !== url);
+    if (!remaining.length) {
+      updateExtraImages([]);
+      return;
+    }
+    const primary = remaining.find((image) => image.isPrimary) ?? remaining[0];
+    updateExtraImages([
+      { ...primary, isPrimary: true, displayOrder: 0 },
+      ...remaining.filter((image) => image.url !== primary.url).map((image, index) => ({ ...image, isPrimary: false, displayOrder: index + 1 })),
+    ]);
   }
   async function saveExtra(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -797,7 +878,8 @@ function ExtraEditor({ onMessage, onError }: { onMessage: (message: string) => v
         body: JSON.stringify({ ...draft, ...(selected ? { id: selected._id } : {}) }),
       });
       const data = await responseData(response);
-      setExtras((current) => selected ? current.map((item) => item._id === selected._id ? data.extra : item) : [...current, data.extra].sort((a, b) => a.displayOrder - b.displayOrder));
+      const savedExtra = normalizeAdminExtra(data.extra);
+      setExtras((current) => selected ? current.map((item) => item._id === selected._id ? savedExtra : item) : [...current, savedExtra].sort((a, b) => a.displayOrder - b.displayOrder));
       closeEditor();
       onMessage(selected ? "Extra saved." : "Extra created.");
     } catch (reason) {
@@ -808,10 +890,14 @@ function ExtraEditor({ onMessage, onError }: { onMessage: (message: string) => v
     }
   }
   async function toggleExtra(extra: AdminExtra) {
+    if (!extra.active && extra.unitPrice === undefined) {
+      onError("Set a unit price before activating this extra.");
+      return;
+    }
     const { _id, ...fields } = extra;
     try {
       const data = await responseData(await fetch("/api/admin/extras", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, id: _id, active: !extra.active }) }));
-      setExtras((current) => current.map((item) => item._id === _id ? data.extra : item));
+      setExtras((current) => current.map((item) => item._id === _id ? normalizeAdminExtra(data.extra) : item));
       onMessage(extra.active ? "Extra deactivated." : "Extra activated.");
     } catch (reason) {
       onError(reason instanceof Error ? reason.message : "Extra status could not be changed.");
@@ -837,20 +923,31 @@ function ExtraEditor({ onMessage, onError }: { onMessage: (message: string) => v
     {!loaded ? <p aria-live="polite" className="rounded-xl bg-pale-blush p-5 text-sm text-dark-text/70">Loading extras…</p>
       : !extras.length ? <p className="rounded-2xl border border-dashed border-soft-border p-10 text-center text-sm text-dark-text/70">No extras yet. Add the first extra to offer it at checkout.</p>
         : <div className="space-y-3">{extras.map((extra) => <article key={extra._id} className="flex flex-wrap items-center gap-4 rounded-2xl border border-soft-border bg-surface p-4">
+          {extra.images.find((image) => image.isPrimary) && <div className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-soft-border bg-pale-blush"><Image src={extra.image} alt={extra.images.find((image) => image.isPrimary)?.alt || extra.name} fill sizes="64px" className="object-cover"/></div>}
           <div className="min-w-0 flex-1"><h3 className="font-semibold text-deep-berry">{extra.name}</h3><p className="text-xs text-dark-text/70">{extra.method === "PER_NAIL" ? "Per nail" : "Per design"} · {extra.key}</p>{extra.description && <p className="mt-1 text-xs text-dark-text/70">{extra.description}</p>}</div>
-          <p className="font-semibold text-deep-berry">R{extra.unitPrice} <span className="text-xs font-normal text-dark-text/70">/ {extra.method === "PER_NAIL" ? "nail" : "design"}</span></p>
+          <p className="font-semibold text-deep-berry">{typeof extra.unitPrice === "number" ? <>R{extra.unitPrice} <span className="text-xs font-normal text-dark-text/70">/ {extra.method === "PER_NAIL" ? "nail" : "design"}</span></> : <span className="text-sm font-medium text-dark-text/70">Price not set</span>}</p>
           <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${extra.active ? "border-success/25 bg-success/10 text-success" : "border-soft-border bg-pale-blush text-dark-text/70"}`}>{extra.active ? "Active" : "Inactive"}</span>
           <button type="button" onClick={() => openEdit(extra)} className={secondaryBtn}>Edit</button>
-          <button type="button" onClick={() => void toggleExtra(extra)} className={secondaryBtn}>{extra.active ? "Deactivate" : "Activate"}</button>
+          <button type="button" disabled={!extra.active && extra.unitPrice === undefined} onClick={() => void toggleExtra(extra)} className={secondaryBtn}>{extra.active ? "Deactivate" : "Activate"}</button>
           <button type="button" onClick={() => setDeletingExtra(extra)} className={secondaryBtn}>Delete</button>
         </article>)}</div>}
-    <AdminModal open={modalOpen} title={selected ? "Edit extra" : "Add extra"} description="Choose a clear name, unit price and charging method." dirty={dirty} busy={saving} onClose={closeEditor}>
+    <AdminModal open={modalOpen} title={selected ? "Edit extra" : "Add extra"} description="Manage pricing, descriptions and up to three hosted gallery images." dirty={dirty} busy={saving} onClose={closeEditor}>
       <form onSubmit={saveExtra} className="grid gap-4 sm:grid-cols-2">
         <label className="text-sm">Extra name<input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => { const name = event.target.value; setDraft((current) => ({ ...current, name, ...(selected ? {} : { key: name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) }) })); }} className={`${input} mt-1`}/></label>
         <label className="text-sm">Unique key<input required pattern="[a-z0-9][a-z0-9_-]{1,79}" maxLength={80} value={draft.key} onChange={(event) => setDraft((current) => ({ ...current, key: event.target.value.toLowerCase() }))} className={`${input} mt-1`}/></label>
-        <label className="text-sm">Unit price (R)<input type="number" required min={1} step={1} value={draft.unitPrice} onChange={(event) => setDraft((current) => ({ ...current, unitPrice: Number(event.target.value) }))} className={`${input} mt-1`}/></label>
+        <label className="text-sm">Unit price (R)<input type="number" required={draft.active} min={1} step={1} value={draft.unitPrice ?? ""} onChange={(event) => setDraft((current) => ({ ...current, unitPrice: event.target.value === "" ? undefined : Number(event.target.value) }))} className={`${input} mt-1`}/><span className="mt-1 block text-xs text-dark-text/70">An active extra must have a configured price.</span></label>
         <label className="text-sm">Charging method<select value={draft.method} onChange={(event) => setDraft((current) => ({ ...current, method: event.target.value as AdminExtra["method"] }))} className={`${input} mt-1`}><option value="PER_NAIL">Per nail</option><option value="PER_DESIGN">Per design</option></select></label>
         <label className="text-sm sm:col-span-2">Description <span className="text-dark-text/60">(optional)</span><textarea maxLength={500} rows={3} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} className="mt-1 w-full rounded-xl border border-pale-blush bg-surface p-3 text-sm"/></label>
+        <label className="text-sm sm:col-span-2">Full description <span className="text-dark-text/60">(optional)</span><textarea maxLength={3000} rows={4} value={draft.fullDescription} onChange={(event) => setDraft((current) => ({ ...current, fullDescription: event.target.value }))} className="mt-1 w-full rounded-xl border border-pale-blush bg-surface p-3 text-sm"/></label>
+        <section aria-label="Extra image gallery" className="space-y-3 rounded-xl border border-soft-border bg-pale-blush/60 p-4 sm:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="text-sm font-semibold text-deep-berry">Image gallery</h3><p className="mt-1 text-xs text-dark-text/70">The first image is primary. Upload hosted images when editing an existing extra.</p></div><span className="text-xs text-dark-text/70">{draft.images.length}/3 images</span></div>
+          {selected && <div className="flex flex-col gap-2 sm:flex-row"><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setNewImageFile(event.target.files?.[0] ?? null)} className={`${input} file:mr-3 file:border-0 file:bg-transparent file:text-xs`}/><button type="button" onClick={() => void uploadExtraImage()} disabled={!newImageFile || draft.images.length >= 3 || saving} className={secondaryBtn}>Upload image</button></div>}
+          <div className="flex flex-col gap-2 sm:flex-row"><label className="sr-only" htmlFor="extra-image-path">Local image path</label><input id="extra-image-path" type="text" value={newImagePath} onChange={(event) => setNewImagePath(event.target.value)} placeholder="/data/services_images/filename.jpg" className={input}/><button type="button" onClick={addExtraImage} disabled={draft.images.length >= 3 || saving} className={secondaryBtn}>Add image</button></div>
+          {!!draft.images.length && <div className="grid gap-3 sm:grid-cols-3">{draft.images.slice().sort((left, right) => left.isPrimary ? -1 : right.isPrimary ? 1 : left.displayOrder - right.displayOrder).map((image) => <article key={image.url} className={`overflow-hidden rounded-xl border bg-surface ${image.isPrimary ? "border-brand-pink ring-1 ring-brand-pink/30" : "border-soft-border"}`}>
+            <div className="relative aspect-[4/3] bg-pale-blush"><Image src={image.url} alt={image.alt || draft.name || "Extra image"} fill sizes="(max-width: 640px) 100vw, 33vw" className="object-cover"/><span className="absolute left-2 top-2 rounded-full bg-surface/95 px-2.5 py-1 text-[10px] font-semibold text-deep-berry">{image.isPrimary ? "Primary" : `Gallery · ${image.displayOrder}`}</span></div>
+            <div className="space-y-2 p-2.5">{!image.isPrimary && <><label className="flex items-center justify-between gap-2 text-[11px] text-dark-text/75">Display order<input type="number" min={1} max={2} step={1} value={image.displayOrder} onChange={(event) => updateExtraImages(draft.images.map((current) => current.url === image.url ? { ...current, displayOrder: Number(event.target.value) } : current))} aria-label={`Display order for ${image.alt || draft.name}`} className={`${input} min-h-9 w-20 px-2 text-center`}/></label><button type="button" onClick={() => promoteExtraImage(image.url)} className="min-h-9 w-full rounded-lg border border-brand-pink/35 px-2 text-xs font-semibold text-deep-berry">Make primary</button></>}{<button type="button" onClick={() => removeExtraImage(image.url)} className="min-h-9 w-full rounded-lg px-2 text-xs font-medium text-error hover:bg-error/5">Remove image</button>}</div>
+          </article>)}</div>}
+        </section>
         <label className="text-sm">Display order<input type="number" min={0} max={10000} value={draft.displayOrder} onChange={(event) => setDraft((current) => ({ ...current, displayOrder: Number(event.target.value) }))} className={`${input} mt-1`}/></label>
         <label className="flex items-center gap-2 self-center text-sm"><input type="checkbox" checked={draft.active} onChange={(event) => setDraft((current) => ({ ...current, active: event.target.checked }))}/> Available at checkout</label>
         <div className="sm:col-span-2"><button type="submit" disabled={saving} className={primaryBtn}>{saving ? "Saving…" : selected ? "Save Changes" : "Create Extra"}</button></div>

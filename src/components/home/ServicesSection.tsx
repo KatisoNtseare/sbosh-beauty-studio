@@ -10,7 +10,7 @@ import { addCartEntry } from "@/lib/cart";
 import { defaultCatalogueImage } from "@/lib/brand";
 
 type CatalogueImage = { id: string; url: string; alt: string; isPrimary: boolean; displayOrder: number };
-type CatalogueItem = { _id: string; name: string; description: string; image: string; images?: CatalogueImage[]; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; serviceIds?: string[]; components?: { name: string }[] };
+type CatalogueItem = { _id: string; name: string; description: string; fullDescription?: string; image: string; images?: CatalogueImage[]; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; serviceIds?: string[]; components?: { name: string }[] };
 const categories = ["Acrylic Nail Sets", "Gel Nail Sets", "Pedicures", "Nail Care", "Additional Services", "Combination Packages"];
 const formatPrice = (item: CatalogueItem) => item.priceConfirmed && typeof item.price === "number" ? `R${item.price}` : "Price to be confirmed";
 
@@ -25,18 +25,18 @@ function ServiceImage({ item }: { item: CatalogueItem }) {
 }
 
 function ItemCard({ item, onBook, onView, className = "" }: { item: CatalogueItem; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void; className?: string }) {
-  return <article className={`group flex h-full min-w-0 flex-col overflow-hidden rounded-[22px] border bg-surface shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
+  return <article className={`group flex h-[300px] min-w-0 flex-col overflow-hidden rounded-[18px] border bg-surface p-0 shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe sm:h-[410px] sm:rounded-[22px] ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
     <ServiceImage item={item}/>
-    <div className="flex flex-1 flex-col p-3 sm:p-4">
-      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1"><h3 className="min-w-0 flex-1 basis-20 font-display text-xl font-semibold leading-[1.05] text-deep-berry sm:text-2xl">{item.name}</h3><span className="max-w-full text-right text-[11px] font-bold leading-4 text-deep-berry sm:text-xs">{formatPrice(item)}</span></div>
-      <p className="mt-2 line-clamp-3 min-h-[3.5rem] text-xs leading-[1.2rem] text-dark-text/85 sm:text-[13px]">{item.description || "A considered treatment from the studio."}</p>
-      {item.components?.length ? <p className="mt-2 line-clamp-2 border-l-2 border-soft-pink pl-2.5 text-[11px] leading-4 text-deep-berry sm:mt-3 sm:pl-3 sm:text-xs sm:leading-5">Includes {item.components.map((component) => component.name).join(" + ")}</p> : null}
+    <div className="flex flex-1 flex-col p-2 sm:p-4">
+      <div className="flex min-h-[2.6rem] items-start justify-between gap-x-1 gap-y-1 sm:min-h-[3.1rem] sm:gap-x-2"><h3 className="line-clamp-2 min-w-0 flex-1 basis-20 font-display text-base font-semibold leading-[1.05] text-deep-berry sm:text-2xl">{item.name}</h3><span className="max-w-full shrink-0 text-right text-[10px] font-bold leading-4 text-deep-berry sm:text-xs">{formatPrice(item)}</span></div>
+      <p className="mt-1 line-clamp-2 min-h-[2.4rem] text-[11px] leading-[1.1rem] text-dark-text/85 sm:mt-2 sm:min-h-[2.9rem] sm:text-[13px] sm:leading-[1.2rem]">{item.description || "A considered treatment from the studio."}</p>
+      {item.components?.length ? <p className="mt-1 line-clamp-2 min-h-[2rem] border-l-2 border-soft-pink pl-1.5 text-[10px] leading-4 text-deep-berry sm:mt-3 sm:min-h-[2.5rem] sm:pl-3 sm:text-xs sm:leading-5">Includes {item.components.map((component) => component.name).join(" + ")}</p> : <div aria-hidden="true" className="min-h-[2rem] sm:min-h-[2.5rem]"/>}
       <div className="mt-auto grid grid-cols-2 gap-2 border-t border-pale-blush pt-3">
-        <button type="button" onClick={() => onView(item)} aria-label={`View more details for ${item.name}`} title="View more" className="inline-flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl border border-brand-pink/35 bg-surface px-1.5 text-[11px] font-semibold text-deep-berry transition-colors hover:border-brand-pink hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry sm:gap-2 sm:px-2 sm:text-xs">
+        <button type="button" onClick={() => onView(item)} aria-label={`View more details for ${item.name}`} title="View more" className="inline-flex min-h-9 min-w-0 items-center justify-center gap-1 rounded-lg border border-brand-pink/35 bg-surface px-1 text-[10px] font-semibold text-deep-berry transition-colors hover:border-brand-pink hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry sm:min-h-10 sm:gap-2 sm:rounded-xl sm:px-2 sm:text-xs">
           <FiEye aria-hidden="true" className="size-4 shrink-0" />
           <span>More</span>
         </button>
-        <button type="button" onClick={() => onBook(item)} aria-label={`Book ${item.isPackage ? "package" : "service"}: ${item.name}`} className="inline-flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-xl bg-strong-pink px-1.5 text-[11px] font-semibold text-charcoal transition-colors hover:bg-raised-surface hover:text-silver focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry sm:gap-2 sm:px-2 sm:text-xs">
+        <button type="button" onClick={() => onBook(item)} aria-label={`Book ${item.isPackage ? "package" : "service"}: ${item.name}`} className="inline-flex min-h-9 min-w-0 items-center justify-center gap-1 rounded-lg bg-strong-pink px-1 text-[10px] font-semibold text-charcoal transition-colors hover:bg-raised-surface hover:text-silver focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry sm:min-h-10 sm:gap-2 sm:rounded-xl sm:px-2 sm:text-xs">
           <FiShoppingBag aria-hidden="true" className="size-4 shrink-0" />
           <span>Book</span>
         </button>
@@ -77,15 +77,15 @@ function CardRail({ title, items, onBook, onView }: { title: string; items: Cata
     rail.scrollBy({ left: direction * Math.max(rail.clientWidth * 0.82, 240), behavior });
   }
 
-  return <div className="relative min-w-0">
-    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-hidden overscroll-x-contain px-1 pb-7 pt-2 scroll-smooth focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
-      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[84%] min-w-[16rem] max-w-[22rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
+  return <div className="relative -mx-5 min-w-0 sm:-mx-6 md:mx-0">
+    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-hidden overscroll-x-contain px-0 pb-7 pt-2 scroll-smooth [scroll-padding-inline:0] focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry md:px-1 md:[scroll-padding-inline:0.25rem]">
+      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[38%] min-w-[7rem] max-w-[12rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
     </div>
-    {scrollState.overflow && <div className="mt-[-1rem] hidden justify-end gap-2 pb-1 md:flex">
-      <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="grid size-10 place-items-center rounded-full border border-soft-border bg-surface text-deep-berry shadow-sm transition-colors hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+    {scrollState.overflow && <div className="pointer-events-none absolute inset-y-2 left-0 right-0 hidden items-center justify-between md:flex">
+      <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="pointer-events-auto ml-[-0.35rem] grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
         <FiChevronLeft aria-hidden="true" size={18}/>
       </button>
-      <button type="button" onClick={() => scrollRail(1)} disabled={!scrollState.right} aria-label={`Scroll ${title} cards right`} className="grid size-10 place-items-center rounded-full border border-soft-border bg-surface text-deep-berry shadow-sm transition-colors hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+      <button type="button" onClick={() => scrollRail(1)} disabled={!scrollState.right} aria-label={`Scroll ${title} cards right`} className="pointer-events-auto mr-[-0.35rem] grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
         <FiChevronRight aria-hidden="true" size={18}/>
       </button>
     </div>}
@@ -160,7 +160,7 @@ function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClos
         <p className="text-xs font-semibold text-deep-berry">{item.isPackage ? "A little something extra" : item.category || "Nail care"}</p>
         <h2 className="mt-3 font-display text-4xl font-semibold leading-tight text-deep-berry sm:text-5xl lg:text-6xl">{item.name}</h2>
         <p className="mt-4 text-xl font-bold text-deep-berry">{formatPrice(item)}</p>
-        <p className="mt-5 max-w-2xl whitespace-pre-line text-sm leading-7 text-dark-text/90 sm:text-base">{item.description || "A considered treatment from the studio."}</p>
+        <p className="mt-5 max-w-2xl whitespace-pre-line text-sm leading-7 text-dark-text/90 sm:text-base">{item.fullDescription || item.description || "A considered treatment from the studio."}</p>
         {item.components?.length ? <div className="mt-7 rounded-2xl border border-pale-blush bg-soft-pink p-5"><h3 className="text-sm font-semibold text-deep-berry">Included in this package</h3><ul className="mt-3 space-y-2 text-sm text-dark-text/90">{item.components.map((component, index) => <li key={`${component.name}-${index}`} className="flex gap-2"><span aria-hidden="true" className="text-deep-berry">✦</span>{component.name}</li>)}</ul></div> : null}
         <p className="mt-7 text-xs leading-5 text-dark-text/75">Final prices and appointment times follow the studio’s current booking details.</p>
         <div className="mt-7 grid gap-3 sm:grid-cols-2">
@@ -201,7 +201,7 @@ export default function ServicesSection() {
     router.push("/cart");
   }
 
-  return <section id="services" className="scroll-mt-24 bg-pale-blush px-5 py-16 sm:px-6 md:px-12 md:py-24 xl:px-16">
+  return <section id="services" className="scroll-mt-24 overflow-x-clip bg-pale-blush px-5 py-16 sm:px-6 md:px-12 md:py-24 xl:px-16">
     <div className="mx-auto max-w-7xl">
       <div className="mb-9 grid gap-5 md:grid-cols-[1fr_300px] md:items-end md:gap-10"><div><p className="mb-4 flex items-center gap-3 text-[11px] font-semibold text-deep-berry"><span className="h-px w-8 bg-soft-pink"/>Find your finish</p><h2 className="font-display text-5xl font-semibold leading-[0.95] tracking-tight text-deep-berry md:text-7xl">A little colour, <span className="italic text-deep-berry">a lot of you.</span></h2></div><p className="max-w-sm text-sm leading-6 text-dark-text/75">Explore the current services and pairings. Prices and availability come from the studio’s live catalogue.</p></div>
       {error ? <p role="alert" className="border-y border-error/50 py-6 text-sm">{error}</p> : !loaded ? <p aria-live="polite" className="border-y border-soft-border py-6 text-sm text-dark-text/70">Loading the service menu…</p> : <>

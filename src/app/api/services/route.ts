@@ -11,6 +11,8 @@ const catalogueImage = (image?: string) => image && image !== "/images/hero.jpg"
 
 type ServiceRow = { _id: Types.ObjectId; name: string; description?: string; fullDescription?: string; image?: string; images?: ServiceImage[]; price?: number; priceConfirmed?: boolean; category?: string; displayOrder?: number };
 type PackageRow = { _id: Types.ObjectId; name: string; description?: string; image?: string; serviceIds: Types.ObjectId[]; displayOrder?: number };
+type ExtraImageRow = { _id?: unknown; url: string; publicId?: string; alt?: string; isPrimary?: boolean; displayOrder?: number };
+type ExtraRow = { _id: Types.ObjectId; key: string; name: string; description?: string; fullDescription?: string; image?: string; images?: ExtraImageRow[]; unitPrice?: number; method: "PER_NAIL" | "PER_DESIGN"; displayOrder?: number };
 
 export async function GET() {
   try {
@@ -18,10 +20,11 @@ export async function GET() {
     const [services, packages, extras] = await Promise.all([
       Service.find({ active: true }).select("name description fullDescription image images price priceConfirmed priceLabel minimumPrice maximumPrice classification category displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
       ServicePackage.find({ active: true }).sort({ displayOrder: 1, name: 1 }).lean(),
-      Extra.find({ active: true }).select("key name description unitPrice method displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
+      Extra.find({ active: true, unitPrice: { $type: "number", $gt: 0 } }).select("key name description fullDescription image images unitPrice method displayOrder").sort({ displayOrder: 1, name: 1 }).lean(),
     ]);
     const serviceRows = services as unknown as ServiceRow[];
     const packageRows = packages as unknown as PackageRow[];
+    const extraRows = extras as unknown as ExtraRow[];
     const serviceById = new Map(serviceRows.map((service) => [String(service._id), service]));
     const packageOptions = packageRows.flatMap((item) => {
       const components = item.serviceIds.map((id: Types.ObjectId) => serviceById.get(String(id))).filter((value): value is ServiceRow => Boolean(value));
@@ -46,7 +49,17 @@ export async function GET() {
         images: images.map(({ id, url, alt, isPrimary, displayOrder }) => ({ id, url: catalogueImage(url), alt, isPrimary, displayOrder })),
         isPackage: false,
       };
-    }), packages: packageOptions, extras: extras.map((item) => ({ ...item, _id: String(item._id) })) });
+    }), packages: packageOptions, extras: extraRows.flatMap((item) => {
+      if (typeof item.unitPrice !== "number") return [];
+      const images = [...(item.images ?? [])].sort((left, right) => (left.isPrimary ? -1 : right.isPrimary ? 1 : (left.displayOrder ?? 0) - (right.displayOrder ?? 0)));
+      const primary = images.find((image) => image.isPrimary) ?? images[0];
+      return [{
+        ...item,
+        _id: String(item._id),
+        image: catalogueImage(primary?.url ?? item.image),
+        images: images.map(({ _id, url, publicId, alt, isPrimary, displayOrder }) => ({ id: String(_id ?? url), url: catalogueImage(url), publicId: publicId ?? "", alt: alt ?? item.name, isPrimary: isPrimary === true, displayOrder: displayOrder ?? 0 })),
+      }];
+    }) });
   } catch {
     return Response.json({ error: "Services are temporarily unavailable." }, { status: 503 });
   }
