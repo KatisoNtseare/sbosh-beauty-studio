@@ -18,13 +18,13 @@ function ServiceImage({ item }: { item: CatalogueItem }) {
   const [src, setSrc] = useState(item.image || defaultCatalogueImage);
   const isFallback = src === defaultCatalogueImage;
   return <div className={`relative aspect-[16/9] overflow-hidden sm:aspect-[4/3] ${isFallback ? "bg-brand-white" : "bg-soft-pink"}`}>
-    <Image src={src} alt={item.name} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1280px) 33vw, 25vw" className={isFallback ? "object-contain p-8" : "object-cover transition-transform duration-500 group-hover:scale-[1.035]"} onError={() => setSrc(defaultCatalogueImage)} />
+    <Image src={src} alt={item.name} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1280px) 33vw, 25vw" className={isFallback ? "object-contain p-8" : "object-cover"} onError={() => setSrc(defaultCatalogueImage)} />
     {!isFallback && <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-charcoal/30 via-transparent to-soft-pink/10 opacity-70" />}
   </div>;
 }
 
 function ItemCard({ item, onBook, onView, className = "" }: { item: CatalogueItem; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void; className?: string }) {
-  return <article className={`group flex h-[350px] min-w-0 flex-col overflow-hidden rounded-[18px] border bg-surface p-0 shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe sm:h-[410px] sm:rounded-[22px] ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
+  return <article className={`group flex h-[300px] min-w-0 flex-col overflow-hidden rounded-[18px] border bg-surface p-0 shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe sm:h-[410px] sm:rounded-[22px] ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
     <ServiceImage item={item}/>
     <div className="flex flex-1 flex-col p-2 sm:p-4">
       <div className="flex min-h-[2.6rem] items-start justify-between gap-x-1 gap-y-1 sm:min-h-[3.1rem] sm:gap-x-2"><h3 className="line-clamp-2 min-w-0 flex-1 basis-20 font-display text-base font-semibold leading-[1.05] text-deep-berry sm:text-2xl">{item.name}</h3><span className="max-w-full shrink-0 text-right text-[10px] font-bold leading-4 text-deep-berry sm:text-xs">{formatPrice(item)}</span></div>
@@ -78,7 +78,7 @@ function CardRail({ title, items, onBook, onView }: { title: string; items: Cata
 
   return <div className="relative -mx-5 min-w-0 sm:-mx-6 md:-mx-12 xl:-mx-16">
     <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-3 overflow-x-auto overflow-y-hidden overscroll-x-contain px-3 pb-7 pt-2 scroll-smooth [scroll-padding-inline:0.75rem] focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
-      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[61.5%] min-w-[12.75rem] max-w-[16.5rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
+      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[46%] min-w-[9.5rem] max-w-[12.375rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
     </div>
     {scrollState.overflow && <div className="pointer-events-none absolute inset-y-2 left-3 right-3 hidden items-center justify-between md:flex">
       <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="pointer-events-auto grid size-11 place-items-center rounded-full border border-soft-border bg-surface/95 text-deep-berry shadow-[0_4px_18px_rgb(74_36_56/0.14)] transition-all hover:scale-105 hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
