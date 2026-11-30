@@ -26,7 +26,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const data = await request.json();
     if (!data || typeof data !== "object" || Array.isArray(data)) return Response.json({ error: "Check the schedule values." }, { status: 400 });

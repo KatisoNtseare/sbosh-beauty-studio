@@ -2,15 +2,15 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
-import { FiEye, FiShoppingBag } from "react-icons/fi";
+import { FiChevronLeft, FiChevronRight, FiEye, FiShoppingBag } from "react-icons/fi";
 import { addCartEntry } from "@/lib/cart";
 import { defaultCatalogueImage } from "@/lib/brand";
 
-type Extra = { key: string; name: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN" };
-type CatalogueItem = { _id: string; name: string; description: string; image: string; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; serviceIds?: string[]; components?: { name: string }[]; extras?: Extra[] };
+type CatalogueImage = { id: string; url: string; alt: string; isPrimary: boolean; displayOrder: number };
+type CatalogueItem = { _id: string; name: string; description: string; image: string; images?: CatalogueImage[]; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; serviceIds?: string[]; components?: { name: string }[] };
 const categories = ["Acrylic Nail Sets", "Gel Nail Sets", "Pedicures", "Nail Care", "Additional Services", "Combination Packages"];
 const formatPrice = (item: CatalogueItem) => item.priceConfirmed && typeof item.price === "number" ? `R${item.price}` : "Price to be confirmed";
 
@@ -24,8 +24,8 @@ function ServiceImage({ item }: { item: CatalogueItem }) {
   </div>;
 }
 
-function ItemCard({ item, onBook, onView }: { item: CatalogueItem; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void }) {
-  return <article className={`group flex h-full flex-col overflow-hidden rounded-[22px] border bg-surface shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-luxe ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"}`}>
+function ItemCard({ item, onBook, onView, className = "" }: { item: CatalogueItem; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void; className?: string }) {
+  return <article className={`group flex h-full min-w-0 flex-col overflow-hidden rounded-[22px] border bg-surface shadow-[0_1px_2px_rgb(74_36_56/0.06)] transition-all duration-300 hover:-translate-y-1 hover:shadow-luxe ${item.isPackage ? "border-rose-gold/60 bg-pale-blush" : "border-soft-border hover:border-rose-gold"} ${className}`}>
     <ServiceImage item={item}/>
     <div className="flex flex-1 flex-col p-3 sm:p-4">
       <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1"><h3 className="min-w-0 flex-1 basis-20 font-display text-xl font-semibold leading-[1.05] text-deep-berry sm:text-2xl">{item.name}</h3><span className="max-w-full text-right text-[11px] font-bold leading-4 text-deep-berry sm:text-xs">{formatPrice(item)}</span></div>
@@ -45,7 +45,65 @@ function ItemCard({ item, onBook, onView }: { item: CatalogueItem; onBook: (item
   </article>;
 }
 
+function CardRail({ title, items, onBook, onView }: { title: string; items: CatalogueItem[]; onBook: (item: CatalogueItem) => void; onView: (item: CatalogueItem) => void }) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const [scrollState, setScrollState] = useState({ left: false, right: false, overflow: false });
+  const updateScrollState = useCallback(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const maxScroll = rail.scrollWidth - rail.clientWidth;
+    const nextState = { left: rail.scrollLeft > 1, right: maxScroll - rail.scrollLeft > 1, overflow: maxScroll > 1 };
+    setScrollState((current) => current.left === nextState.left && current.right === nextState.right && current.overflow === nextState.overflow ? current : nextState);
+  }, []);
+
+  useEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    updateScrollState();
+    window.addEventListener("resize", updateScrollState);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateScrollState);
+    observer?.observe(rail);
+    Array.from(rail.children).forEach((child) => observer?.observe(child));
+    return () => {
+      window.removeEventListener("resize", updateScrollState);
+      observer?.disconnect();
+    };
+  }, [items.length, updateScrollState]);
+
+  function scrollRail(direction: -1 | 1) {
+    const rail = railRef.current;
+    if (!rail) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+    rail.scrollBy({ left: direction * Math.max(rail.clientWidth * 0.82, 240), behavior });
+  }
+
+  return <div className="relative min-w-0">
+    <div ref={railRef} role="region" aria-label={`${title} cards. Use arrow keys, trackpad, Shift plus mouse wheel, or swipe to browse.`} tabIndex={0} onScroll={updateScrollState} className="scrollbar-hidden flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overflow-y-hidden overscroll-x-contain px-1 pb-7 pt-2 scroll-smooth focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
+      {items.map((item) => <ItemCard key={item._id} item={item} onBook={onBook} onView={onView} className="shrink-0 snap-start basis-[84%] min-w-[16rem] max-w-[22rem] sm:basis-[47%] sm:min-w-0 sm:max-w-none md:basis-[42%] lg:basis-[29%] xl:basis-[22%]"/>)}
+    </div>
+    {scrollState.overflow && <div className="mt-[-1rem] hidden justify-end gap-2 pb-1 md:flex">
+      <button type="button" onClick={() => scrollRail(-1)} disabled={!scrollState.left} aria-label={`Scroll ${title} cards left`} className="grid size-10 place-items-center rounded-full border border-soft-border bg-surface text-deep-berry shadow-sm transition-colors hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+        <FiChevronLeft aria-hidden="true" size={18}/>
+      </button>
+      <button type="button" onClick={() => scrollRail(1)} disabled={!scrollState.right} aria-label={`Scroll ${title} cards right`} className="grid size-10 place-items-center rounded-full border border-soft-border bg-surface text-deep-berry shadow-sm transition-colors hover:border-rose-gold hover:bg-pale-blush focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry disabled:cursor-not-allowed disabled:opacity-35">
+        <FiChevronRight aria-hidden="true" size={18}/>
+      </button>
+    </div>}
+  </div>;
+}
+
 function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClose: () => void; onBook: (item: CatalogueItem) => void }) {
+  const images = item.images?.length ? [...item.images].sort((left, right) => Number(right.isPrimary) - Number(left.isPrimary) || left.displayOrder - right.displayOrder || left.id.localeCompare(right.id)) : [{
+    id: `${item._id}-primary`,
+    url: item.image || defaultCatalogueImage,
+    alt: item.name,
+    isPrimary: true,
+    displayOrder: 0,
+  }];
+  const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const selectedIndex = Math.max(0, images.findIndex((galleryImage) => galleryImage.id === selectedImageId));
+  const focusedImage = images[selectedIndex];
+
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -54,8 +112,14 @@ function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClos
     return () => { document.body.style.overflow = previousOverflow; window.removeEventListener("keydown", closeOnEscape); };
   }, [onClose]);
 
-  const image = item.image || defaultCatalogueImage;
   function keepFocusInside(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (images.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      const nextIndex = (selectedIndex + direction + images.length) % images.length;
+      setSelectedImageId(images[nextIndex].id);
+      return;
+    }
     if (event.key !== "Tab") return;
     const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])')];
     const first = controls[0];
@@ -71,8 +135,26 @@ function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClos
       <button type="button" autoFocus onClick={onClose} aria-label="Close product details" className="grid size-10 shrink-0 place-items-center rounded-full border border-pale-blush bg-surface text-2xl leading-none text-deep-berry transition-colors hover:bg-pale-blush">×</button>
     </div>
     <div className="grid min-h-[calc(100dvh-4rem)] lg:grid-cols-[1.1fr_0.9fr]">
-      <div className={`relative min-h-[38vh] sm:min-h-[52vh] lg:min-h-full ${image === defaultCatalogueImage ? "bg-brand-white" : "bg-soft-pink"}`}>
-        <Image src={image} alt={item.name} fill priority sizes="(max-width: 1024px) 100vw, 58vw" className={image === defaultCatalogueImage ? "object-contain p-12" : "object-cover"} />
+      <div className="min-w-0 bg-pale-blush/55 p-3 sm:p-5 lg:min-h-full lg:p-7">
+        <div className={`grid h-full min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_104px] ${focusedImage.url === defaultCatalogueImage ? "bg-brand-white" : ""}`}>
+          <div className={`group relative aspect-[4/3] min-h-[32vh] overflow-hidden rounded-[22px] bg-soft-pink shadow-sm sm:min-h-[45vh] lg:aspect-auto lg:min-h-[62vh] ${focusedImage.url === defaultCatalogueImage ? "bg-brand-white" : ""}`}>
+            <Image key={focusedImage.id} src={focusedImage.url || defaultCatalogueImage} alt={focusedImage.alt || item.name} fill priority={selectedIndex === 0} sizes="(max-width: 1024px) 100vw, 58vw" className={focusedImage.url === defaultCatalogueImage ? "object-contain p-12" : "object-cover transition-opacity duration-200"} />
+            {images.length > 1 && <>
+              <button type="button" onClick={() => setSelectedImageId(images[(selectedIndex - 1 + images.length) % images.length].id)} aria-label="Show previous service image" className="absolute left-3 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full border border-white/60 bg-surface/90 text-deep-berry shadow-sm transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
+                <FiChevronLeft aria-hidden="true" size={22}/>
+              </button>
+              <button type="button" onClick={() => setSelectedImageId(images[(selectedIndex + 1) % images.length].id)} aria-label="Show next service image" className="absolute right-3 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full border border-white/60 bg-surface/90 text-deep-berry shadow-sm transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry">
+                <FiChevronRight aria-hidden="true" size={22}/>
+              </button>
+            </>}
+            {images.length > 1 && <span aria-live="polite" className="absolute bottom-3 right-3 rounded-full bg-charcoal/70 px-3 py-1 text-xs font-medium text-white">{selectedIndex + 1} / {images.length}</span>}
+          </div>
+          {images.length > 1 && <div role="group" aria-label={`${item.name} photos`} className="flex min-w-0 snap-x gap-2 overflow-x-auto pb-1 [scrollbar-width:thin] lg:max-h-[62vh] lg:snap-y lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0 lg:pr-1">
+            {images.map((galleryImage, index) => <button key={galleryImage.id} type="button" onClick={() => setSelectedImageId(galleryImage.id)} aria-label={`Show image ${index + 1} of ${images.length}: ${galleryImage.alt || item.name}`} aria-pressed={galleryImage.id === focusedImage.id} className={`relative h-20 w-20 shrink-0 snap-start overflow-hidden rounded-xl border-2 bg-surface transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-deep-berry sm:h-24 sm:w-24 lg:h-24 lg:w-full ${galleryImage.id === focusedImage.id ? "border-deep-berry shadow-md" : "border-transparent opacity-80 hover:opacity-100"}`}>
+              <Image src={galleryImage.url || defaultCatalogueImage} alt="" fill sizes="96px" className={galleryImage.url === defaultCatalogueImage ? "object-contain p-2" : "object-cover"}/>
+            </button>)}
+          </div>}
+        </div>
       </div>
       <div className="flex flex-col px-5 py-7 sm:px-9 sm:py-10 lg:justify-center lg:px-12 xl:px-16">
         <p className="text-xs font-semibold text-deep-berry">{item.isPackage ? "A little something extra" : item.category || "Nail care"}</p>
@@ -80,7 +162,6 @@ function ProductDetails({ item, onClose, onBook }: { item: CatalogueItem; onClos
         <p className="mt-4 text-xl font-bold text-deep-berry">{formatPrice(item)}</p>
         <p className="mt-5 max-w-2xl whitespace-pre-line text-sm leading-7 text-dark-text/90 sm:text-base">{item.description || "A considered treatment from the studio."}</p>
         {item.components?.length ? <div className="mt-7 rounded-2xl border border-pale-blush bg-soft-pink p-5"><h3 className="text-sm font-semibold text-deep-berry">Included in this package</h3><ul className="mt-3 space-y-2 text-sm text-dark-text/90">{item.components.map((component, index) => <li key={`${component.name}-${index}`} className="flex gap-2"><span aria-hidden="true" className="text-deep-berry">✦</span>{component.name}</li>)}</ul></div> : null}
-        {item.extras?.length ? <div className="mt-6"><h3 className="text-sm font-semibold text-deep-berry">Optional extras</h3><ul className="mt-2 space-y-2 text-sm text-dark-text/85">{item.extras.map((extra) => <li key={extra.key} className="flex flex-wrap justify-between gap-2"><span>{extra.name} <span className="text-dark-text/70">({extra.method === "PER_NAIL" ? "per nail" : "per design"})</span></span><span className="font-semibold text-deep-berry">R{extra.unitPrice}</span></li>)}</ul></div> : null}
         <p className="mt-7 text-xs leading-5 text-dark-text/75">Final prices and appointment times follow the studio’s current booking details.</p>
         <div className="mt-7 grid gap-3 sm:grid-cols-2">
           <button type="button" onClick={() => { onClose(); onBook(item); }} className="min-h-12 rounded-xl bg-strong-pink px-5 text-sm font-semibold text-charcoal transition-colors hover:bg-raised-surface hover:text-silver">{item.isPackage ? "Book this package" : "Book this service"}</button>
@@ -105,11 +186,6 @@ export default function ServicesSection() {
     const targetId = decodeURIComponent(window.location.hash.slice(1));
     window.requestAnimationFrame(() => document.getElementById(targetId)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" }));
   }, [loaded]);
-  const extras = useMemo(() => {
-    const unique = new Map<string, Extra>();
-    for (const service of services) for (const extra of service.extras ?? []) unique.set(`${extra.key}:${extra.unitPrice}:${extra.method}`, extra);
-    return [...unique.values()];
-  }, [services]);
   const knownCategories = new Set(categories.filter((title) => title !== "Combination Packages"));
   const extraCategories = [...new Set(services.map((service) => service.category).filter((category) => category && !knownCategories.has(category)))].map((title) => ({ title, items: services.filter((service) => service.category === title) }));
   const sections: { title: string; items: CatalogueItem[] }[] = [
@@ -128,16 +204,11 @@ export default function ServicesSection() {
   return <section id="services" className="scroll-mt-24 bg-pale-blush px-5 py-16 sm:px-6 md:px-12 md:py-24 xl:px-16">
     <div className="mx-auto max-w-7xl">
       <div className="mb-9 grid gap-5 md:grid-cols-[1fr_300px] md:items-end md:gap-10"><div><p className="mb-4 flex items-center gap-3 text-[11px] font-semibold text-deep-berry"><span className="h-px w-8 bg-soft-pink"/>Find your finish</p><h2 className="font-display text-5xl font-semibold leading-[0.95] tracking-tight text-deep-berry md:text-7xl">A little colour, <span className="italic text-deep-berry">a lot of you.</span></h2></div><p className="max-w-sm text-sm leading-6 text-dark-text/75">Explore the current services and pairings. Prices and availability come from the studio’s live catalogue.</p></div>
-      {/* <nav aria-label="Service categories" className="sticky top-[4.25rem] z-20 -mx-5 mb-12 mt-2 flex snap-x snap-mandatory gap-3 overflow-x-auto border-y border-pale-blush bg-brand-white/95 px-5 py-5 backdrop-blur md:top-[5rem] md:mx-0 md:flex-wrap md:snap-none md:gap-x-4 md:gap-y-3 md:border-0 md:bg-transparent md:px-0 md:py-4">
-        {sections.map((section) => <a key={section.title} href={`#${section.title.toLowerCase().replaceAll(" ", "-")}`} className="shrink-0 snap-start whitespace-nowrap rounded-full border border-pale-blush bg-surface px-5 py-3 text-[13px] font-medium text-deep-berry shadow-sm transition-colors hover:border-brand-pink hover:bg-pale-blush">{section.title}</a>)}
-        {extras.length > 0 && <a href="#nail-art-extras" className="shrink-0 snap-start whitespace-nowrap rounded-full border border-pale-blush bg-surface px-5 py-3 text-[13px] font-medium text-deep-berry shadow-sm transition-colors hover:border-brand-pink hover:bg-pale-blush">Nail Art & Extras</a>}
-      </nav> */}
       {error ? <p role="alert" className="border-y border-error/50 py-6 text-sm">{error}</p> : !loaded ? <p aria-live="polite" className="border-y border-soft-border py-6 text-sm text-dark-text/70">Loading the service menu…</p> : <>
         {sections.map((section) => <section id={section.title.toLowerCase().replaceAll(" ", "-")} key={section.title} className={`scroll-mt-36 border-t py-8 md:py-10 ${section.title === "Combination Packages" ? "border-brand-pink/35" : "border-pale-blush"}`}>
           <div className="mb-6 flex flex-wrap items-end justify-between gap-3"><h3 className="font-display text-4xl font-semibold text-deep-berry md:text-5xl">{section.title}</h3><span className="rounded-full bg-surface px-3 py-1 text-xs text-deep-berry/75">{section.items.length} {section.items.length === 1 ? "service" : "services"}</span></div>
-          {section.items.length ? <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">{section.items.map((item) => <ItemCard key={item._id} item={item} onBook={book} onView={setSelectedItem}/>)}</div> : <p className="rounded-xl border border-dashed border-brand-pink/35 bg-surface/70 px-4 py-3 text-sm text-dark-text/70">The studio is updating this part of the menu. Please check back soon.</p>}
+          {section.items.length ? <CardRail title={section.title} items={section.items} onBook={book} onView={setSelectedItem}/> : <p className="rounded-xl border border-dashed border-brand-pink/35 bg-surface/70 px-4 py-3 text-sm text-dark-text/70">The studio is updating this part of the menu. Please check back soon.</p>}
         </section>)}
-        <section id="nail-art-extras" className="scroll-mt-36 rounded-3xl border border-pale-blush bg-surface px-5 py-7 shadow-sm md:px-8"><div className="grid gap-8 md:grid-cols-[minmax(0,1fr)_360px] md:items-start"><div><p className="text-xs font-semibold text-deep-berry">Add a finishing detail</p><h3 className="mt-2 font-display text-4xl font-semibold text-deep-berry md:text-5xl">Nail art & extras</h3><p className="mt-3 max-w-xl text-sm leading-6 text-dark-text/70">Optional details can be selected with compatible services when you request an appointment.</p></div>{extras.length ? <dl className="divide-y divide-pale-blush">{extras.map((extra) => <div key={extra.key} className="flex items-center justify-between gap-4 py-3 text-sm"><dt>{extra.name}<span className="mt-1 block text-xs text-dark-text/70">{extra.method === "PER_NAIL" ? "Charged per nail" : "Charged per design"}</span></dt><dd className="shrink-0 font-semibold text-deep-berry">R{extra.unitPrice} {extra.method === "PER_NAIL" ? "/ nail" : "/ design"}</dd></div>)}</dl> : <p className="text-sm text-dark-text/70">Extras are being configured by the studio.</p>}</div></section>
       </>}
       <div className="mt-8 flex flex-wrap items-center justify-between gap-4 text-xs text-dark-text/70"><span>Need help choosing? Contact the studio before booking.</span><Link href="/cart" className="font-semibold text-deep-berry underline decoration-brand-pink/40 underline-offset-4">Start an appointment request</Link></div>
     </div>

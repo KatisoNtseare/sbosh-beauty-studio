@@ -48,6 +48,8 @@ function appointment(date: string, time: string) {
 function contentFor(booking: NonNullable<Awaited<ReturnType<typeof Booking.findById>>>, type: BookingEmailType, studioContact: Awaited<ReturnType<typeof getStudioContact>>): EmailContent {
   const record = booking as unknown as {
     reference: string; customer: { name?: string; email?: string; phone?: string }; service: { name?: string };
+    items?: { name?: string; price?: number; priceConfirmed?: boolean; kind?: string }[];
+    extras?: { name?: string; method?: string; quantity?: number; unitPrice?: number; subtotal?: number; componentName?: string }[];
     totalPrice?: number; priceNeedsConfirmation?: boolean; preferredDate: string; preferredTime: string;
     confirmedDate?: string; confirmedStart?: string; confirmedEnd?: string; rejectionReason?: string; description?: string;
   };
@@ -70,18 +72,22 @@ function contentFor(booking: NonNullable<Awaited<ReturnType<typeof Booking.findB
       : "Your request is saved and is waiting for the studio to review it. Your appointment is not confirmed yet.";
   const timeLabel = appointment(date, time);
   const price = record.priceNeedsConfirmation || typeof record.totalPrice !== "number" ? "To be confirmed with you" : `R${record.totalPrice}`;
+  const items = record.items?.length ? record.items : [{ name: record.service.name || "Booking" }];
+  const extras = record.extras ?? [];
+  const itemLines = items.map((item) => `${item.name || "Service"}: ${item.priceConfirmed && typeof item.price === "number" ? `R${item.price}` : "Price to be confirmed"}`);
+  const extraLines = extras.map((extra) => `${extra.name || "Extra"}${extra.componentName ? ` · ${extra.componentName}` : ""}: ${extra.quantity ?? 0} ${extra.method === "PER_NAIL" ? "nails" : "designs"} × R${extra.unitPrice ?? 0} = R${extra.subtotal ?? 0}`);
   const customerPhoneDigits = (record.customer.phone || "").replace(/\D/g, "");
   const whatsappNumber = customerPhoneDigits.startsWith("0") ? `27${customerPhoneDigits.slice(1)}` : customerPhoneDigits;
   const whatsappUrl = whatsappNumber.length >= 9 ? `https://wa.me/${whatsappNumber}` : "";
   const adminDetails = isAdmin ? [`Customer: ${record.customer.name || ""}`, `Email: ${record.customer.email || ""}`, `Phone: ${record.customer.phone || ""}`, `Notes: ${record.description || "None"}`] : [];
   const text = [
     `Hello ${isAdmin ? "Studio Administrator" : record.customer.name || ""},`, "", statusText, "",
-    `Reference: ${record.reference}`, `Service or package: ${record.service.name || "Booking"}`,
+    `Reference: ${record.reference}`, "Services and packages:", ...itemLines, ...(extraLines.length ? ["Extras:", ...extraLines] : []),
     `${approved ? "Confirmed appointment" : "Requested appointment"}: ${timeLabel}`, `Total: ${price}`,
     `Studio: ${businessProfile.name}`, `Phone: ${studioContact.phone}`, `Email: ${studioContact.email}`, `Address: ${studioContact.address}`,
     `Map: ${studioContact.mapHref}`, ...(isAdmin ? [`Admin dashboard: ${(process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "")}/admin`, ...(whatsappUrl ? [`Text customer on WhatsApp: ${whatsappUrl}`] : []), ...adminDetails] : []),
   ].filter(Boolean).join("\n");
-  const baseLocals = { subject, reference: record.reference, serviceName: record.service.name || "Booking", price, timeLabel };
+  const baseLocals = { subject, reference: record.reference, serviceName: record.service.name || "Booking", items: itemLines, extras: extraLines, price, timeLabel };
   const html = isAdmin
     ? pug.renderFile(path.join(process.cwd(), "src/lib/email-templates/admin-booking.pug"), {
       ...baseLocals,

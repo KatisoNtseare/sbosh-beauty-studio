@@ -35,8 +35,16 @@ html(lang="en")
                     td(style="padding:15px 0 13px;color:#78243f;font-size:12px;") Booking reference
                     td(align="right" style="padding:15px 0 13px;color:#78243f;font-family:Georgia,serif;font-size:20px;")= reference
                   tr
-                    td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Service
-                    td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;font-weight:bold;")= serviceName
+                    td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Services and packages
+                    td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;font-weight:bold;")
+                      each item in items
+                        p(style="margin:0 0 5px;")= item
+                  if extras.length
+                    tr
+                      td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Extras
+                      td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;")
+                        each extra in extras
+                          p(style="margin:0 0 5px;")= extra
                   tr
                     td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;")= timeCaption
                     td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;font-weight:bold;")= timeLabel

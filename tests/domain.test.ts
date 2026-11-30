@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Service from "@/models/Service";
 import Booking from "@/models/Booking";
-import { canTransitionBooking, classifyService, hasOverlappingInterval, serviceRemovalAction, snapshotService, validateCustomerFields, validateServiceFields } from "@/lib/domain";
+import { canTransitionBooking, classifyService, hasOverlappingInterval, serviceRemovalAction, snapshotService, validateCustomerFields, validateExtraFields, validateServiceFields } from "@/lib/domain";
 
 let schedule: Record<string, unknown>;
 let reservations: { reservations: { bookingId: string; start: number; end: number }[] } | null;
@@ -32,6 +32,11 @@ describe("service classification and lifecycle", () => {
   it("validates service price ranges and classification", () => {
     expect(validateServiceFields({ name: "Gel Nails", minimumPrice: "200", maximumPrice: "350" })).toMatchObject({ minimumPrice: 200, maximumPrice: 350, classification: "NAILS", active: true });
     expect(validateServiceFields({ name: "X", minimumPrice: 400, maximumPrice: 200 })).toBeNull();
+  });
+  it("does not accept extras as part of service catalogue data", () => {
+    const service = validateServiceFields({ name: "Gel Nails", extras: [{ key: "chrome" }] });
+    expect(service).not.toHaveProperty("extras");
+    expect(validateExtraFields({ key: "chrome", name: "Chrome", unitPrice: 20, method: "PER_NAIL" })).toMatchObject({ active: true, method: "PER_NAIL" });
   });
   it("keeps booking service snapshots free of obsolete duration values", () => {
     const submitted = snapshotService({ _id: "service-1", name: "Overlay", category: "Nails", minimumPrice: 250, durationMinutes: 75, durationConfirmed: true, description: "Short" });

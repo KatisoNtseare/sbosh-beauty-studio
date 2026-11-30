@@ -1,3 +1,25 @@
 import { NextResponse } from "next/server";
-import { adminCookieName } from "@/lib/admin-auth";
-export async function POST() { const response = NextResponse.json({ ok: true }); response.cookies.set(adminCookieName, "", { path: "/", maxAge: 0 }); return response; }
+import {
+  adminCookieName,
+  adminCookieOptions,
+  isSameOriginMutation,
+} from "@/lib/admin-auth";
+
+export async function POST(request: Request) {
+  if (!isSameOriginMutation(request)) {
+    return NextResponse.json(
+      { error: "Invalid request." },
+      {
+        status: 403,
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
+  }
+
+  const response = NextResponse.json(
+    { ok: true },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+  response.cookies.set(adminCookieName(), "", adminCookieOptions(0));
+  return response;
+}

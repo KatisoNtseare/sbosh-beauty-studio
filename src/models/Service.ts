@@ -1,13 +1,13 @@
 import mongoose, { Schema } from "mongoose";
 import { defaultCatalogueImage } from "@/lib/brand";
 
-const extraSchema = new Schema({
-  key: { type: String, required: true, trim: true, maxlength: 80 },
-  name: { type: String, required: true, trim: true, maxlength: 100 },
-  unitPrice: { type: Number, required: true, min: 1 },
-  method: { type: String, enum: ["PER_NAIL", "PER_DESIGN"], required: true },
-  durationMinutes: { type: Number, min: 0, max: 240, select: false },
-}, { _id: false });
+const serviceImageSchema = new Schema({
+  url: { type: String, required: true },
+  publicId: { type: String, default: "" },
+  alt: { type: String, default: "", maxlength: 200 },
+  isPrimary: { type: Boolean, default: false },
+  displayOrder: { type: Number, min: 0, default: 0 },
+}, { timestamps: false });
 
 const serviceSchema = new Schema({
   name: { type: String, required: true, unique: true, trim: true, maxlength: 100 },
@@ -15,6 +15,7 @@ const serviceSchema = new Schema({
   fullDescription: { type: String, default: "", maxlength: 3000 },
   image: { type: String, default: defaultCatalogueImage },
   imagePublicId: { type: String, default: "" },
+  images: { type: [serviceImageSchema], default: [] },
   priceLabel: { type: String, default: "" },
   price: { type: Number, min: 1 },
   priceConfirmed: { type: Boolean, default: false },
@@ -23,7 +24,6 @@ const serviceSchema = new Schema({
   classification: { type: String, enum: ["LASHES", "NAILS", "TOES", "GENERAL"], default: "GENERAL" },
   durationMinutes: { type: Number, min: 1, max: 720, select: false },
   durationConfirmed: { type: Boolean, select: false },
-  extras: { type: [extraSchema], default: [] },
   category: { type: String, default: "Nail services", maxlength: 80 },
   displayOrder: { type: Number, default: 0 },
   active: { type: Boolean, default: true },

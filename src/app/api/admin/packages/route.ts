@@ -22,7 +22,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Check the package details." }, { status: 400 });
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body) || !mongoose.isValidObjectId(body.id)) return Response.json({ error: "Invalid package." }, { status: 400 });
@@ -58,14 +58,14 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const id = new URL(request.url).searchParams.get("id");
     if (!id || !mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid package." }, { status: 400 });
     await connectDb();
     const item = await ServicePackage.findById(id);
     if (!item) return Response.json({ error: "Package not found." }, { status: 404 });
-    if (await Booking.exists({ "service.id": item._id })) {
+    if (await Booking.exists({ $or: [{ "service.id": item._id }, { "items.id": item._id }] })) {
       item.active = false; item.archivedAt = new Date(); await item.save();
       return Response.json({ package: packageResponse(item.toObject()), archived: true });
     }

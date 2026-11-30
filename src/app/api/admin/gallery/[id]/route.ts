@@ -6,8 +6,8 @@ import GalleryImage from "@/models/GalleryImage";
 
 type Context = { params: Promise<{ id: string }> };
 
-export async function DELETE(_request: Request, { params }: Context) {
-  if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
+export async function DELETE(request: Request, { params }: Context) {
+  if (!(await validAdminSession(request))) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const { id } = await params;
     if (!mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid gallery photo." }, { status: 400 });

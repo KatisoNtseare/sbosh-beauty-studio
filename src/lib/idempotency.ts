@@ -1,8 +1,9 @@
 import { createHmac } from "node:crypto";
 import type { CustomerFields } from "@/lib/domain";
 
-export type BookingLineSubmission = { serviceId?: string; packageId?: string; extras?: { key: string; quantity: number }[] };
-export type BookingSubmission = { customer: CustomerFields; serviceId?: string; packageId?: string; extras?: { key: string; quantity: number }[]; items?: BookingLineSubmission[]; date: string; time: string };
+export type ExtraSubmission = { extraId: string; quantity: number };
+export type BookingLineSubmission = { serviceId?: string; packageId?: string };
+export type BookingSubmission = { customer: CustomerFields; serviceId?: string; packageId?: string; extras?: ExtraSubmission[]; items?: BookingLineSubmission[]; date: string; time: string };
 
 export function bookingSubmissionFingerprint(input: BookingSubmission, secret: string) {
   if (secret.length < 32) throw new Error("A server secret is required to scope booking retries.");
@@ -13,8 +14,8 @@ export function bookingSubmissionFingerprint(input: BookingSubmission, secret: s
     description: input.customer.description,
     serviceId: input.serviceId?.toLowerCase() ?? "",
     packageId: input.packageId?.toLowerCase() ?? "",
-    extras: [...(input.extras ?? [])].sort((a, b) => a.key.localeCompare(b.key)),
-    ...(input.items ? { items: input.items.map((item) => ({ serviceId: item.serviceId?.toLowerCase() ?? "", packageId: item.packageId?.toLowerCase() ?? "", extras: [...(item.extras ?? [])].sort((a, b) => a.key.localeCompare(b.key)) })) } : {}),
+    extras: [...(input.extras ?? [])].map((item) => ({ extraId: item.extraId.toLowerCase(), quantity: item.quantity })).sort((a, b) => a.extraId.localeCompare(b.extraId)),
+    ...(input.items ? { items: input.items.map((item) => ({ serviceId: item.serviceId?.toLowerCase() ?? "", packageId: item.packageId?.toLowerCase() ?? "" })) } : {}),
     date: input.date,
     time: input.time,
   };
@@ -26,7 +27,7 @@ export function sameBookingSubmission(booking: {
   idempotencyFingerprint?: string;
   customer: CustomerFields;
   service: { id: unknown; isPackage?: boolean };
-  extras?: { key?: string; quantity?: number }[];
+  extras?: { extraId?: unknown; key?: string; quantity?: number }[];
   items?: { id: unknown; kind: string }[];
   description: string;
   preferredDate: string;
@@ -40,7 +41,9 @@ export function sameBookingSubmission(booking: {
       description: booking.description,
     },
     ...(booking.items && booking.items.length > 1 ? { items: booking.items.map((item) => ({ ...(item.kind === "package" ? { packageId: String(item.id) } : { serviceId: String(item.id) }) })) } : booking.service.isPackage ? { packageId: String(booking.service.id) } : { serviceId: String(booking.service.id) }),
-    extras: (booking.extras ?? []).map((extra) => ({ key: extra.key ?? "", quantity: extra.quantity ?? 0 })),
+    extras: (booking.extras ?? []).every((extra) => typeof extra.extraId === "string")
+      ? (booking.extras ?? []).map((extra) => ({ extraId: String(extra.extraId), quantity: extra.quantity ?? 0 }))
+      : [],
     date: booking.preferredDate,
     time: booking.preferredTime,
   }, secret);

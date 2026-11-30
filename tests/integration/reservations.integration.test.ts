@@ -3,6 +3,18 @@ import mongoose from "mongoose";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const sessionState = vi.hoisted(() => ({ value: "", queue: [] as string[] }));
+const emailState = vi.hoisted(() => ({ sends: 0, messages: [] as { subject: string; text: string; html: string }[] }));
+vi.mock("nodemailer", () => ({
+  default: {
+    createTransport: () => ({
+      sendMail: async (message: { subject: string; text: string; html: string }) => {
+        emailState.sends += 1;
+        emailState.messages.push(message);
+        return { messageId: "integration-test-only" };
+      },
+    }),
+  },
+}));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => {
     const value = sessionState.queue.shift() || sessionState.value;
@@ -11,38 +23,43 @@ vi.mock("next/headers", () => ({
 }));
 
 import { connectDb } from "@/lib/mongodb";
-import { adminCookieValue } from "@/lib/admin-auth";
+import { createAdminSessionValue } from "@/lib/admin-auth";
 import { reserveInterval } from "@/lib/reservations";
 import Booking from "@/models/Booking";
-import Admin from "@/models/Admin";
 import Availability from "@/models/Availability";
 import RateLimit from "@/models/RateLimit";
 import ReservationDay from "@/models/ReservationDay";
 import Service from "@/models/Service";
 import ServicePackage from "@/models/ServicePackage";
+import Extra from "@/models/Extra";
 import Counter from "@/models/Counter";
 import { POST as submitBooking } from "@/app/api/bookings/route";
 import { PATCH as updateBooking } from "@/app/api/admin/bookings/[id]/route";
 import { POST as createService, PATCH as updateService } from "@/app/api/admin/services/route";
+import { DELETE as removeServiceImage, POST as uploadServiceImage } from "@/app/api/admin/services/[id]/image/route";
+import { DELETE as removeServiceGalleryImage, PATCH as updateServiceGallery, POST as uploadServiceGalleryImage } from "@/app/api/admin/services/[id]/images/route";
 import { GET as getPublicServices } from "@/app/api/services/route";
 import { GET as getAdminBookings } from "@/app/api/admin/bookings/route";
 import { GET as getAdminAvailability, PUT as updateAvailability } from "@/app/api/admin/availability/route";
 import { GET as getAdminServices } from "@/app/api/admin/services/route";
 import { GET as getAdminPackages, POST as createPackage, PATCH as updatePackage, DELETE as deletePackage } from "@/app/api/admin/packages/route";
+import { GET as getAdminExtras, POST as createExtra, PATCH as updateExtra, DELETE as deleteExtra } from "@/app/api/admin/extras/route";
 import { GET as getCatalogue } from "@/app/api/services/route";
 import { GET as getAvailability } from "@/app/api/availability/route";
+import { inspectIndependentExtrasMigration, migrateIndependentExtras } from "@/lib/independent-extras-migration";
 const cleanupBookingIds: mongoose.Types.ObjectId[] = [];
 const cleanupServiceIds: mongoose.Types.ObjectId[] = [];
 const cleanupPackageIds: mongoose.Types.ObjectId[] = [];
+const cleanupExtraIds: mongoose.Types.ObjectId[] = [];
 const testRunId = randomUUID();
 const integrationLockId = new mongoose.Types.ObjectId("000000000000000000000001");
 const reservationDates: string[] = [];
 const rateLimitIds = new Set<string>();
-const admin = { id: new mongoose.Types.ObjectId().toString(), email: "integration@example.test", name: "Integration Admin" };
 let service: mongoose.HydratedDocument<InstanceType<typeof Service>>;
 let pedicure: mongoose.HydratedDocument<InstanceType<typeof Service>>;
 let repair: mongoose.HydratedDocument<InstanceType<typeof Service>>;
 let packageFixture: mongoose.HydratedDocument<InstanceType<typeof ServicePackage>>;
+let extraFixture: mongoose.HydratedDocument<InstanceType<typeof Extra>>;
 let availabilityId: mongoose.Types.ObjectId;
 let safeToCleanup = false;
 let testLockAcquired = false;
@@ -108,6 +125,13 @@ async function adminAction(id: string, action: string, extra: Record<string, unk
 }
 
 beforeAll(async () => {
+  process.env.ZOHO_SMTP_HOST = "smtp.integration.invalid";
+  process.env.ZOHO_SMTP_USER = "integration@example.invalid";
+  process.env.ZOHO_SMTP_PASS = "integration-test-only";
+  process.env.CONTACT_RECEIVER = "admin@example.invalid";
+  process.env.CLOUDINARY_CLOUD_NAME = "integration-cloud";
+  process.env.CLOUDINARY_API_KEY = "integration-key";
+  process.env.CLOUDINARY_API_SECRET = "integration-test-only";
   await connectDb();
   const database = mongoose.connection.db;
   if (!database) throw new Error("The isolated test database connection is unavailable.");
@@ -118,20 +142,21 @@ beforeAll(async () => {
     if (!(error && typeof error === "object" && "code" in error && error.code === 11000)) throw error;
     throw new Error("Another integration run is active or a prior run left a lock in the test database. No records were changed.");
   }
-  sessionState.value = adminCookieValue(admin);
+  sessionState.value = createAdminSessionValue();
   const counts = await Promise.all([
-    Admin.countDocuments(), Booking.countDocuments(), Service.countDocuments(), ServicePackage.countDocuments(), Availability.countDocuments(), Counter.countDocuments(),
+    Booking.countDocuments(), Service.countDocuments(), ServicePackage.countDocuments(), Extra.countDocuments(), Availability.countDocuments(), Counter.countDocuments(),
     ReservationDay.countDocuments(), RateLimit.countDocuments(),
   ]);
   if (counts.some((count) => count !== 0)) {
     throw new Error("The isolated test database must be empty before integration tests run; no records were deleted.");
   }
   safeToCleanup = true;
-  await Promise.all([Booking, Service, ServicePackage, Availability, ReservationDay, RateLimit, Counter].map((model) => model.createIndexes()));
+  await Promise.all([Booking, Service, ServicePackage, Extra, Availability, ReservationDay, RateLimit, Counter].map((model) => model.createIndexes()));
 
-  service = await Service.create({ name: `Integration service ${testRunId}`, description: "Test", price: 190, priceConfirmed: true, extras: [{ key: "nail-art", name: "Nail Art", unitPrice: 15, method: "PER_NAIL" }], active: true });
+  service = await Service.create({ name: `Integration service ${testRunId}`, description: "Test", price: 190, priceConfirmed: true, active: true });
   pedicure = await Service.create({ name: `Integration pedicure ${testRunId}`, description: "Test pedicure", price: 110, priceConfirmed: true, active: true });
   repair = await Service.create({ name: `Integration repair ${testRunId}`, description: "Price to be confirmed", priceConfirmed: false, active: true });
+  extraFixture = await Extra.create({ key: `integration-${testRunId.slice(0, 8)}`, name: `Integration Nail Art ${testRunId}`, nameNormalized: `integration nail art ${testRunId}`.toLowerCase(), unitPrice: 15, method: "PER_NAIL", active: true });
   packageFixture = await ServicePackage.create({ name: `Integration package ${testRunId}`, description: "Test pair", serviceIds: [service._id, pedicure._id], active: true });
   const weekly = Array.from({ length: 7 }, (_, weekday) => ({ weekday, enabled: true, periods: [{ open: "09:00", close: "17:30" }] }));
   const availability = await Availability.create({ weekly, exceptions: [], blockedDates: [], blockedPeriods: [], breaks: [], slotMinutes: 30, bufferMinutes: 0, timeZone: "Africa/Johannesburg" });
@@ -147,6 +172,8 @@ afterAll(async () => {
       if (availabilityId) await Availability.deleteOne({ _id: availabilityId });
       if (packageFixture?._id) await ServicePackage.deleteOne({ _id: packageFixture._id });
       if (cleanupPackageIds.length) await ServicePackage.deleteMany({ _id: { $in: cleanupPackageIds } });
+      if (cleanupExtraIds.length) await Extra.deleteMany({ _id: { $in: cleanupExtraIds } });
+      if (extraFixture?._id) await Extra.deleteOne({ _id: extraFixture._id });
       if (repair?._id) await Service.deleteOne({ _id: repair._id });
       if (pedicure?._id) await Service.deleteOne({ _id: pedicure._id });
       if (service?._id) await Service.deleteOne({ _id: service._id });
@@ -170,15 +197,16 @@ describe("MongoDB booking and reservation integration", () => {
         getAdminAvailability(),
         getAdminServices(),
         getAdminPackages(),
+        getAdminExtras(),
       ]);
-      expect(responses.map((response) => response.status)).toEqual([401, 401, 401, 401]);
+      expect(responses.map((response) => response.status)).toEqual([401, 401, 401, 401, 401]);
     } finally {
-      sessionState.value = adminCookieValue(admin);
+      sessionState.value = createAdminSessionValue();
     }
   });
 
   it("persists recurring schedule edits and reflects them in public appointment availability", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const original = await Availability.findById(availabilityId).lean();
     if (!original) throw new Error("Availability fixture is missing.");
     const updateWeekly = async (weekly: { weekday: number; enabled: boolean; periods: { open: string; close: string }[] }[]) => updateAvailability(new Request("http://localhost/api/admin/availability", {
@@ -208,16 +236,20 @@ describe("MongoDB booking and reservation integration", () => {
     reservationDates.push(date);
     const key = `${testRunId}-retry-${randomUUID()}`;
     const body = { ...bookingBody(date), name: "<img src=x onerror=alert(1)> Client" };
+    const sendsBefore = emailState.sends;
     const first = await postBooking(body, key);
     expect(first.response.status).toBe(201);
     expect(first.result.reference).toMatch(/^#SBS\d+$/);
     const submitted = await Booking.findOne({ reference: first.result.reference });
-    expect(submitted?.notifications).toHaveLength(0);
+    expect(submitted?.notifications).toHaveLength(2);
+    expect(submitted?.notifications.every((item: { status: string }) => item.status === "SENT")).toBe(true);
+    expect(emailState.sends - sendsBefore).toBe(2);
 
     await Availability.updateOne({ _id: availabilityId }, { $push: { blockedPeriods: { date, start: "10:00", end: "11:00" } } });
     const retry = await postBooking(body, key);
     expect(retry.response.status).toBe(200);
     expect(retry.result.reference).toBe(first.result.reference);
+    expect(emailState.sends - sendsBefore).toBe(2);
 
     const changed = await postBooking({ ...body, time: "11:00" }, key);
     expect(changed.response.status).toBe(409);
@@ -229,13 +261,16 @@ describe("MongoDB booking and reservation integration", () => {
     reservationDates.push(date);
     const body = bookingBody(date);
     const key = `${testRunId}-parallel-${randomUUID()}`;
+    const sendsBefore = emailState.sends;
     const sameKey = await Promise.all(Array.from({ length: 6 }, () => postBooking(body, key)));
     expect(sameKey.filter(({ response }) => response.status === 201)).toHaveLength(1);
     expect(sameKey.every(({ response }) => [200, 201].includes(response.status))).toBe(true);
     expect(new Set(sameKey.map(({ result }) => result.reference)).size).toBe(1);
     expect(await Booking.countDocuments({ idempotencyKey: key })).toBe(1);
     const single = await Booking.findOne({ idempotencyKey: key });
-    expect(single?.notifications).toHaveLength(0);
+    expect(single?.notifications).toHaveLength(2);
+    expect(single?.notifications.every((item: { status: string }) => item.status === "SENT")).toBe(true);
+    expect(emailState.sends - sendsBefore).toBe(2);
 
     const competingDate = nextDate();
     reservationDates.push(competingDate);
@@ -252,22 +287,26 @@ describe("MongoDB booking and reservation integration", () => {
     expect(await ReservationDay.countDocuments({ date: competingDate, "reservations.0": { $exists: true } })).toBe(1);
   });
 
-  it("does not send email for booking submissions or expose an email retry action", async () => {
+  it("records email delivery for booking submissions without exposing an invalid retry action", async () => {
     const date = nextDate();
     reservationDates.push(date);
     const key = `${testRunId}-email-fail-${randomUUID()}`;
     const body = bookingBody(date);
+    const sendsBefore = emailState.sends;
     const first = await postBooking(body, key);
     expect(first.response.status).toBe(201);
     const booking = await Booking.findOne({ idempotencyKey: key });
     expect(booking?.status).toBe("PENDING");
-    expect(booking?.notifications).toHaveLength(0);
+    expect(booking?.notifications).toHaveLength(2);
+    expect(booking?.notifications.every((item: { status: string }) => item.status === "SENT")).toBe(true);
+    expect(emailState.sends - sendsBefore).toBe(2);
 
     const retry = await adminAction(String(booking?._id), "retry-email", { notificationId: new mongoose.Types.ObjectId().toString() });
-    expect(retry.status).toBe(400);
+    expect(retry.status).toBe(409);
     const replay = await postBooking(body, key);
     expect(replay.response.status).toBe(200);
     expect(await Booking.countDocuments({ idempotencyKey: key })).toBe(1);
+    expect(emailState.sends - sendsBefore).toBe(2);
   });
 
   it("offers configured hours and books one service without any configured duration", async () => {
@@ -293,16 +332,17 @@ describe("MongoDB booking and reservation integration", () => {
 
   it("reserves one availability block for multi-service selections without adding time for extras", async () => {
     const allowedDate = nextDate();
-    const items = (count: number) => Array.from({ length: count }, () => ({ serviceId: service.id, extras: [{ key: "nail-art", quantity: 2 }] }));
-    const available = await getAvailability(new Request(`http://localhost/api/availability?date=${allowedDate}&items=${encodeURIComponent(JSON.stringify(items(4)))}`));
+    const items = (count: number) => Array.from({ length: count }, () => ({ serviceId: service.id }));
+    const extras = [{ extraId: extraFixture.id, quantity: 2 }];
+    const available = await getAvailability(new Request(`http://localhost/api/availability?date=${allowedDate}&items=${encodeURIComponent(JSON.stringify(items(4)))}&extras=${encodeURIComponent(JSON.stringify(extras))}`));
     expect(available.status).toBe(200);
     expect((await available.json()).times).toContain("09:00");
-    const allowed = await postBooking({ ...bookingBody(allowedDate), serviceId: undefined, items: items(4) }, `${testRunId}-two-hours-${randomUUID()}`);
+    const allowed = await postBooking({ ...bookingBody(allowedDate), serviceId: undefined, items: items(4), extras }, `${testRunId}-two-hours-${randomUUID()}`);
     expect(allowed.response.status).toBe(201);
     const allowedBooking = await Booking.findOne({ reference: allowed.result.reference });
     expect(allowedBooking).toMatchObject({ reservationDurationMinutes: 30 });
-    expect(allowedBooking?.extras).toHaveLength(4);
-    expect(allowedBooking?.extras.every((extra: { subtotal?: number }) => extra.subtotal === 30)).toBe(true);
+    expect(allowedBooking?.extras).toHaveLength(1);
+    expect(allowedBooking?.extras[0]).toMatchObject({ extraId: extraFixture._id, quantity: 2, subtotal: 30 });
     expect((await adminAction(allowedBooking!.id, "approve", { date: allowedDate, time: "10:00" })).status).toBe(200);
     expect(await Booking.findById(allowedBooking!._id)).toMatchObject({ confirmedEnd: "10:30" });
 
@@ -357,13 +397,13 @@ describe("MongoDB booking and reservation integration", () => {
     const rejected = await createPending(nextDate());
     const rejection = await adminAction(rejected.id, "reject", { reason: "Please choose another time." });
     expect(rejection.status).toBe(200);
-    expect((await Booking.findById(rejected.id))?.notifications).toHaveLength(0);
+    expect((await Booking.findById(rejected.id))?.notifications).toMatchObject([{ type: "CUSTOMER_REJECTED", status: "SENT" }]);
     expect(await ReservationDay.findOne({ date: rejected.preferredDate })).toBeNull();
 
     const cancelled = await createPending(nextDate());
     const approval = await adminAction(cancelled.id, "approve", { date: cancelled.preferredDate, time: "10:00" });
     expect(approval.status).toBe(200);
-    expect((await Booking.findById(cancelled.id))?.notifications).toHaveLength(0);
+    expect((await Booking.findById(cancelled.id))?.notifications).toMatchObject([{ type: "CUSTOMER_APPROVED", status: "SENT" }]);
     expect(await ReservationDay.countDocuments({ date: cancelled.preferredDate, "reservations.0": { $exists: true } })).toBe(1);
     expect((await adminAction(cancelled.id, "cancel")).status).toBe(200);
     expect(await ReservationDay.countDocuments({ date: cancelled.preferredDate, "reservations.0": { $exists: true } })).toBe(0);
@@ -385,22 +425,29 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("calculates service prices on the server and preserves the submitted snapshot", async () => {
-    const result = await postBooking({ ...bookingBody(nextDate()), extras: [{ key: "nail-art", quantity: 2 }], totalPrice: 1 }, `${testRunId}-price-${randomUUID()}`);
+    const messagesBefore = emailState.messages.length;
+    const result = await postBooking({ ...bookingBody(nextDate()), extras: [{ extraId: extraFixture.id, quantity: 2 }], totalPrice: 1 }, `${testRunId}-price-${randomUUID()}`);
     expect(result.response.status).toBe(201);
     const booking = await Booking.findOne({ reference: result.result.reference });
     expect(booking).toMatchObject({ totalPrice: 220, priceNeedsConfirmation: false });
-    expect(booking?.extras).toMatchObject([{ name: "Nail Art", quantity: 2, unitPrice: 15, subtotal: 30 }]);
+    expect(booking?.extras).toMatchObject([{ extraId: extraFixture._id, name: extraFixture.name, method: "PER_NAIL", quantity: 2, unitPrice: 15, subtotal: 30 }]);
+    const storedBooking = await Booking.collection.findOne({ _id: booking?._id });
+    expect(storedBooking?.extras?.[0]).not.toHaveProperty("componentId");
+    expect(storedBooking?.extras?.[0]).not.toHaveProperty("componentName");
+    const emailMessages = emailState.messages.slice(messagesBefore);
+    expect(emailMessages).toHaveLength(2);
+    expect(emailMessages.every(({ text, html }) => text.includes("Extras:") && text.includes(`${extraFixture.name}: 2 nails × R15 = R30`) && html.includes(extraFixture.name))).toBe(true);
     await Service.updateOne({ _id: service._id }, { $set: { price: 500 } });
     expect((await Booking.findById(booking?._id))?.totalPrice).toBe(220);
     await Service.updateOne({ _id: service._id }, { $set: { price: 190 } });
   });
 
   it("calculates package prices from current components and snapshots package selections", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const catalogue = await (await getCatalogue()).json();
     const item = catalogue.packages.find((entry: { _id: string }) => entry._id === packageFixture.id);
     expect(item).toMatchObject({ price: 300, priceConfirmed: true });
-    const result = await postBooking({ ...bookingBody(nextDate()), serviceId: undefined, packageId: packageFixture.id, extras: [{ key: `${service.id}:nail-art`, quantity: 2 }], totalPrice: 0 }, `${testRunId}-package-${randomUUID()}`);
+    const result = await postBooking({ ...bookingBody(nextDate()), serviceId: undefined, packageId: packageFixture.id, extras: [{ extraId: extraFixture.id, quantity: 2 }], totalPrice: 0 }, `${testRunId}-package-${randomUUID()}`);
     expect(result.response.status).toBe(201);
     const booking = await Booking.findOne({ reference: result.result.reference });
     expect(booking).toMatchObject({ totalPrice: 330, priceNeedsConfirmation: false, reservationDurationMinutes: 30, service: { isPackage: true, name: packageFixture.name } });
@@ -418,16 +465,69 @@ describe("MongoDB booking and reservation integration", () => {
       ...bookingBody(nextDate()),
       serviceId: undefined,
       items: [
-        { serviceId: service.id, extras: [{ key: "nail-art", quantity: 2 }] },
-        { serviceId: pedicure.id, extras: [] },
+        { serviceId: service.id },
+        { serviceId: pedicure.id },
       ],
+      extras: [{ extraId: extraFixture.id, quantity: 2 }],
       totalPrice: 1,
     }, `${testRunId}-cart-${randomUUID()}`);
     expect(result.response.status).toBe(201);
     const booking = await Booking.findOne({ reference: result.result.reference });
     expect(booking).toMatchObject({ totalPrice: 330, priceNeedsConfirmation: false, reservationDurationMinutes: 30 });
     expect(booking?.items).toMatchObject([{ name: service.name, price: 190 }, { name: pedicure.name, price: 110 }]);
-    expect(booking?.extras).toMatchObject([{ name: "Nail Art", quantity: 2, subtotal: 30, componentId: service.id }]);
+    expect(booking?.extras).toMatchObject([{ name: extraFixture.name, quantity: 2, subtotal: 30, extraId: extraFixture._id }]);
+  });
+
+  it("creates, updates, deactivates and safely archives independent extras", async () => {
+    sessionState.value = createAdminSessionValue();
+    const key = `custom-${testRunId.slice(0, 8)}`;
+    const createdResponse = await createExtra(new Request("http://localhost/api/admin/extras", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key, name: `Custom Extra ${testRunId}`, unitPrice: 12, method: "PER_DESIGN", displayOrder: 20 }),
+    }));
+    expect(createdResponse.status).toBe(201);
+    const created = (await createdResponse.json()).extra;
+    cleanupExtraIds.push(new mongoose.Types.ObjectId(created._id));
+    expect(created).toMatchObject({ key, unitPrice: 12, method: "PER_DESIGN", active: true });
+
+    const duplicate = await createExtra(new Request("http://localhost/api/admin/extras", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key, name: `Duplicate ${testRunId}`, unitPrice: 2, method: "PER_NAIL" }),
+    }));
+    expect(duplicate.status).toBe(409);
+
+    const updatedResponse = await updateExtra(new Request("http://localhost/api/admin/extras", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: created._id, key, name: `Custom Extra ${testRunId}`, unitPrice: 18, method: "PER_DESIGN", displayOrder: 10, active: true }),
+    }));
+    expect((await updatedResponse.json()).extra).toMatchObject({ unitPrice: 18, displayOrder: 10 });
+    expect((await updateExtra(new Request("http://localhost/api/admin/extras", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "invalid-id", key, name: `Custom Extra ${testRunId}`, unitPrice: 18, method: "PER_DESIGN" }),
+    }))).status).toBe(400);
+
+    const booking = await postBooking({ ...bookingBody(nextDate()), extras: [{ extraId: created._id, quantity: 2 }] }, `${testRunId}-custom-extra-${randomUUID()}`);
+    expect(booking.response.status).toBe(201);
+    expect(booking.result.totalPrice).toBe(226);
+
+    const deactivated = await updateExtra(new Request("http://localhost/api/admin/extras", {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: created._id, key, name: `Custom Extra ${testRunId}`, unitPrice: 18, method: "PER_DESIGN", displayOrder: 10, active: false }),
+    }));
+    expect((await deactivated.json()).extra.active).toBe(false);
+    const publicCatalogue = await (await getPublicServices()).json();
+    expect(publicCatalogue.extras.some((extra: { _id: string }) => extra._id === created._id)).toBe(false);
+
+    const unavailable = await postBooking({ ...bookingBody(nextDate()), extras: [{ extraId: created._id, quantity: 1 }] }, `${testRunId}-inactive-extra-${randomUUID()}`);
+    expect(unavailable.response.status).toBe(400);
+    const invalidQuantity = await postBooking({ ...bookingBody(nextDate()), extras: [{ extraId: created._id, quantity: 11 }] }, `${testRunId}-invalid-extra-quantity-${randomUUID()}`);
+    expect(invalidQuantity.response.status).toBe(400);
+    const invalidExtra = await postBooking({ ...bookingBody(nextDate()), extras: [{ extraId: new mongoose.Types.ObjectId().toString(), quantity: 1 }] }, `${testRunId}-invalid-extra-id-${randomUUID()}`);
+    expect(invalidExtra.response.status).toBe(400);
+
+    const removed = await deleteExtra(new Request(`http://localhost/api/admin/extras?id=${created._id}`, { method: "DELETE" }));
+    expect((await removed.json())).toMatchObject({ archived: true, extra: { active: false } });
   });
 
   it("flags an unconfirmed service price and requires customer confirmation before approval", async () => {
@@ -446,7 +546,7 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("does not create setup templates when the public catalogue is viewed", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const [publicResponse] = await Promise.all([getCatalogue()]);
     expect(publicResponse.status).toBe(200);
     expect(await Service.countDocuments({ category: "Setup placeholder" })).toBe(0);
@@ -475,7 +575,7 @@ describe("MongoDB booking and reservation integration", () => {
   });
 
   it("creates a service through the admin API and updates that same record using _id", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const name = `API service ${testRunId}`;
     const createdResponse = await createService(new Request("http://localhost/api/admin/services", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, category: "Nail care", description: "Initial description", price: 80, priceConfirmed: true, displayOrder: 11 }) }));
     expect(createdResponse.status).toBe(201);
@@ -483,6 +583,8 @@ describe("MongoDB booking and reservation integration", () => {
     const serviceId = created._id as string;
     cleanupServiceIds.push(new mongoose.Types.ObjectId(serviceId));
     expect(created).not.toHaveProperty("durationMinutes");
+    expect(created.images).toHaveLength(1);
+    expect(created.images[0]).toMatchObject({ isPrimary: true, displayOrder: 0 });
     const updatedResponse = await updateService(new Request("http://localhost/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ _id: serviceId, name, category: "Nail care", description: "Updated description", price: 95, priceConfirmed: true, displayOrder: 12, active: true }) }));
     expect(updatedResponse.status).toBe(200);
     expect((await updatedResponse.json()).service._id).toBe(serviceId);
@@ -494,12 +596,233 @@ describe("MongoDB booking and reservation integration", () => {
     expect((await updateService(new Request("http://localhost/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "invalid", name, category: "Nail care" }) }))).status).toBe(400);
     sessionState.value = "";
     expect((await updateService(new Request("http://localhost/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: serviceId, name, category: "Nail care" }) }))).status).toBe(401);
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     expect((await createService(new Request("http://localhost/api/admin/services", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, category: "Nail care" }) }))).status).toBe(409);
   });
 
+  it("uses the authoritative image response and leaves stored state unchanged when Cloudinary fails", async () => {
+    sessionState.value = createAdminSessionValue();
+    const uploadRequest = () => {
+      const form = new FormData();
+      form.set("file", new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], "test.jpg", { type: "image/jpeg" }));
+      return new Request(`http://localhost/api/admin/services/${service.id}/image`, { method: "POST", body: form });
+    };
+    const cloudinaryRequest = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/image/destroy")) return Response.json({ result: "not found" });
+      const body = init?.body;
+      const publicId = body instanceof FormData ? String(body.get("public_id")) : "";
+      return Response.json({
+        secure_url: `https://res.cloudinary.com/integration-cloud/image/upload/${publicId}`,
+        public_id: publicId,
+      });
+    });
+
+    try {
+      const success = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      expect(success.status).toBe(200);
+      const saved = (await success.json()).service;
+      expect(saved).toMatchObject({ _id: service.id, imagePublicId: expect.stringMatching(/^SboshsNailStudio\/Services\//) });
+      expect((await Service.findById(service._id))?.image).toBe(saved.image);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(1);
+
+      cloudinaryRequest.mockClear();
+      cloudinaryRequest.mockImplementationOnce(async () => new Response("Cloudinary failure", { status: 500 }));
+      const failed = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      expect(failed.status).toBe(502);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect((await Service.findById(service._id))?.image).toBe(saved.image);
+
+      cloudinaryRequest.mockClear();
+      cloudinaryRequest.mockImplementationOnce(async (_input, init) => {
+        const publicId = String((init?.body as FormData).get("public_id"));
+        return Response.json({ secure_url: "https://invalid.example/upload", public_id: publicId });
+      }).mockImplementationOnce(async () => Response.json({ result: "error" }));
+      const invalid = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      expect(invalid.status).toBe(502);
+      expect((await invalid.json()).error).toMatch(/could not be verified.*may still remain/);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
+      expect((await Service.findById(service._id))?.image).toBe(saved.image);
+
+      cloudinaryRequest.mockClear();
+      cloudinaryRequest.mockImplementationOnce(async () => Response.json(null)).mockImplementationOnce(async () => Response.json({ result: "ok" }));
+      const invalidShape = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      expect(invalidShape.status).toBe(502);
+      expect((await invalidShape.json()).error).toMatch(/uploaded image could not be verified/);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
+      expect((await Service.findById(service._id))?.image).toBe(saved.image);
+
+      cloudinaryRequest.mockClear();
+      const mismatchedPublicId = "SboshsNailStudio/Services/00000000-0000-0000-0000-000000000002";
+      cloudinaryRequest.mockImplementationOnce(async (_input, init) => {
+        const publicId = String((init?.body as FormData).get("public_id"));
+        return Response.json({ secure_url: `https://res.cloudinary.com/integration-cloud/image/upload/${publicId}`, public_id: mismatchedPublicId });
+      });
+      const wrongPublicId = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      expect(wrongPublicId.status).toBe(502);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
+      expect((cloudinaryRequest.mock.calls[1][1]?.body as FormData).get("public_id")).toBe((cloudinaryRequest.mock.calls[0][1]?.body as FormData).get("public_id"));
+
+      cloudinaryRequest.mockClear();
+      cloudinaryRequest.mockImplementationOnce(async (_input, init) => {
+        const publicId = String((init?.body as FormData).get("public_id"));
+        return Response.json({ secure_url: `https://res.cloudinary.com/integration-cloud/image/upload/${publicId}`, public_id: publicId });
+      }).mockImplementationOnce(async () => Response.json({ result: "ok" }));
+      const saveFailure = vi.spyOn(Service.prototype, "save").mockRejectedValueOnce(new Error("Database write failed."));
+      const failedSave = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      saveFailure.mockRestore();
+      expect(failedSave.status).toBe(503);
+      expect((await failedSave.json()).error).toMatch(/Image could not be uploaded/);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
+      expect((await Service.findById(service._id))?.image).toBe(saved.image);
+
+      const previousPrimaryId = saved.imagePublicId as string;
+      cloudinaryRequest.mockClear();
+      cloudinaryRequest.mockImplementation(async (input, init) => {
+        if (String(input).endsWith("/image/destroy")) {
+          return Response.json({ result: "error" });
+        }
+        const publicId = String((init?.body as FormData).get("public_id"));
+        return Response.json({ secure_url: `https://res.cloudinary.com/integration-cloud/image/upload/${publicId}`, public_id: publicId });
+      });
+      const replacement = await uploadServiceImage(uploadRequest(), { params: Promise.resolve({ id: service.id }) });
+      expect(replacement.status).toBe(200);
+      const replacementData = (await replacement.json()).service;
+      expect(replacementData.images).toHaveLength(2);
+      expect(replacementData.images.some((image: { publicId: string }) => image.publicId === previousPrimaryId)).toBe(true);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(1);
+
+      cloudinaryRequest.mockClear();
+      cloudinaryRequest.mockResolvedValueOnce(Response.json({ result: "ok" }));
+      const removed = await removeServiceImage(new Request(`http://localhost/api/admin/services/${service.id}/image`, { method: "DELETE" }), { params: Promise.resolve({ id: service.id }) });
+      expect(removed.status).toBe(200);
+      const removedResult = await removed.json();
+      expect(removedResult.service.imagePublicId).toBe(previousPrimaryId);
+      expect(removedResult.service.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+      expect((await Service.findById(service._id))?.imagePublicId).toBe(previousPrimaryId);
+    } finally {
+      cloudinaryRequest.mockRestore();
+    }
+  });
+
+  it("manages independent service gallery images and returns primary-first public data", async () => {
+    sessionState.value = createAdminSessionValue();
+    const galleryService = await Service.create({ name: `Gallery service ${testRunId}`, category: "Nail care" });
+    cleanupServiceIds.push(galleryService._id);
+    const legacyService = await Service.create({
+      name: `Legacy image service ${testRunId}`,
+      category: "Nail care",
+      image: "https://res.cloudinary.com/integration-cloud/image/upload/legacy.jpg",
+      imagePublicId: "legacy-service-image",
+    });
+    cleanupServiceIds.push(legacyService._id);
+    await Service.updateOne({ _id: legacyService._id }, { $unset: { images: 1 } });
+
+    let cleanupResult = "ok";
+    const cloudinaryRequest = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input).endsWith("/image/destroy")) {
+        const form = init?.body;
+        const publicId = form instanceof FormData ? String(form.get("public_id")) : "";
+        const serviceAfterRemoval = await Service.findById(galleryService._id).lean();
+        const stillExists = Array.isArray(serviceAfterRemoval?.images) && serviceAfterRemoval.images.some((image: { publicId: string }) => image.publicId === publicId);
+        expect(stillExists).toBe(false);
+        return Response.json({ result: cleanupResult });
+      }
+      const form = init?.body;
+      const publicId = form instanceof FormData ? String(form.get("public_id")) : "";
+      return Response.json({
+        secure_url: `https://res.cloudinary.com/integration-cloud/image/upload/${publicId}`,
+        public_id: publicId,
+      });
+    });
+
+    const makeUploadRequest = (name: string) => {
+      const form = new FormData();
+      form.set("file", new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], name, { type: "image/jpeg" }));
+      return new Request(`http://localhost/api/admin/services/${galleryService.id}/images`, { method: "POST", body: form });
+    };
+    const upload = (name: string) => uploadServiceGalleryImage(makeUploadRequest(name), { params: Promise.resolve({ id: galleryService.id }) });
+    const updateOrder = (body: Record<string, unknown>) => updateServiceGallery(new Request(`http://localhost/api/admin/services/${galleryService.id}/images`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }), { params: Promise.resolve({ id: galleryService.id }) });
+
+    try {
+      const saveFailure = vi.spyOn(Service.prototype, "save").mockRejectedValueOnce(new Error("Database write failed."));
+      const failedSave = await upload("failed-database-save.jpg");
+      saveFailure.mockRestore();
+      expect(failedSave.status).toBe(503);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(2);
+      expect(String(cloudinaryRequest.mock.calls[1][0])).toContain("/image/destroy");
+
+      cloudinaryRequest.mockClear();
+      const firstUpload = await upload("first.jpg");
+      expect(firstUpload.status).toBe(201);
+      const firstService = (await firstUpload.json()).service;
+      expect(firstService.images).toHaveLength(1);
+      expect(firstService.images[0].isPrimary).toBe(true);
+      const firstPrimaryId = firstService.images[0].id;
+
+      await upload("second.jpg");
+      const thirdService = (await (await upload("third.jpg")).json()).service;
+      const galleryIds = thirdService.images.filter((image: { isPrimary: boolean }) => !image.isPrimary).map((image: { id: string }) => image.id);
+      expect(thirdService.images).toHaveLength(3);
+      expect(thirdService.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+
+      const invalidOrder = await updateOrder({ action: "order", images: galleryIds.map((id: string) => ({ id, displayOrder: 1 })) });
+      expect(invalidOrder.status).toBe(400);
+
+      const orderedResponse = await updateOrder({ action: "order", images: [
+        { id: galleryIds[0], displayOrder: 2 },
+        { id: galleryIds[1], displayOrder: 1 },
+      ] });
+      expect(orderedResponse.status).toBe(200);
+      const orderedService = (await orderedResponse.json()).service;
+      expect(orderedService.images.filter((image: { isPrimary: boolean }) => !image.isPrimary).map((image: { id: string }) => image.id)).toEqual([galleryIds[1], galleryIds[0]]);
+
+      const promotedResponse = await updateOrder({ action: "promote", imageId: galleryIds[0] });
+      expect(promotedResponse.status).toBe(200);
+      const promoted = (await promotedResponse.json()).service;
+      expect(promoted.images.find((image: { isPrimary: boolean }) => image.isPrimary).id).toBe(galleryIds[0]);
+      expect(promoted.images.some((image: { id: string }) => image.id === firstPrimaryId)).toBe(true);
+      expect(promoted.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+
+      const publicCatalogue = await (await getPublicServices()).json();
+      const publicGalleryService = publicCatalogue.services.find((item: { _id: string }) => item._id === galleryService.id);
+      expect(publicGalleryService.image).toBe(promoted.image);
+      expect(publicGalleryService.images.map((image: { id: string }) => image.id)).toEqual(promoted.images.map((image: { id: string }) => image.id));
+      expect(publicGalleryService.images[0]).toMatchObject({ isPrimary: true, displayOrder: 0 });
+      const publicLegacyService = publicCatalogue.services.find((item: { _id: string }) => item._id === legacyService.id);
+      expect(publicLegacyService.image).toBe("https://res.cloudinary.com/integration-cloud/image/upload/legacy.jpg");
+      expect(publicLegacyService.images).toHaveLength(1);
+      expect(publicLegacyService.images[0]).toMatchObject({ isPrimary: true, displayOrder: 0 });
+
+      const extraId = promoted.images.find((image: { id: string; isPrimary: boolean }) => !image.isPrimary && image.id !== firstPrimaryId).id;
+      cleanupResult = "error";
+      const removeExtra = await removeServiceGalleryImage(new Request(`http://localhost/api/admin/services/${galleryService.id}/images?imageId=${extraId}`, { method: "DELETE" }), { params: Promise.resolve({ id: galleryService.id }) });
+      expect(removeExtra.status).toBe(200);
+      const removeExtraData = await removeExtra.json();
+      expect(removeExtraData.service.images.some((image: { id: string }) => image.id === extraId)).toBe(false);
+      expect(removeExtraData.warning).toMatch(/Cloudinary asset could not be deleted/);
+
+      const promotedImageId = promoted.images.find((image: { isPrimary: boolean }) => image.isPrimary).id;
+      cleanupResult = "ok";
+      const removePrimary = await removeServiceGalleryImage(new Request(`http://localhost/api/admin/services/${galleryService.id}/images?imageId=${promotedImageId}`, { method: "DELETE" }), { params: Promise.resolve({ id: galleryService.id }) });
+      expect(removePrimary.status).toBe(200);
+      const afterRemoval = (await removePrimary.json()).service;
+      expect(afterRemoval.images.find((image: { isPrimary: boolean }) => image.isPrimary).id).toBe(firstPrimaryId);
+      expect(afterRemoval.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+    } finally {
+      cloudinaryRequest.mockRestore();
+    }
+  });
+
   it("updates packages, validates identifiers and compositions, and archives packages with booking history", async () => {
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
     const createdResponse = await createPackage(new Request("http://localhost/api/admin/packages", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: `API-created package ${testRunId}`, description: "Created through admin API", serviceIds: [service.id, pedicure.id], displayOrder: 25, active: true }),
@@ -539,7 +862,7 @@ describe("MongoDB booking and reservation integration", () => {
 
     sessionState.value = "";
     expect((await patch({ id: packageFixture.id, name: "Unauthorized", serviceIds: [service.id, pedicure.id] })).status).toBe(401);
-    sessionState.value = adminCookieValue(admin);
+    sessionState.value = createAdminSessionValue();
 
     const deactivated = await patch({ id: packageFixture.id, name: `Edited package ${testRunId}`, description: "Edited package description", serviceIds: [service.id, pedicure.id], displayOrder: 35, active: false });
     expect(deactivated.status).toBe(200);
@@ -560,5 +883,66 @@ describe("MongoDB booking and reservation integration", () => {
     expect((await removed.json()).archived).toBe(true);
     expect((await ServicePackage.findById(packageFixture._id))?.active).toBe(false);
     expect((await Booking.findById(historical._id))?.service).toMatchObject({ id: packageFixture._id, name: `Edited package ${testRunId}`, price: 300 });
+  });
+
+  it("migrates duplicate legacy extras idempotently and retains conflicting service data", async () => {
+    const database = mongoose.connection.db;
+    if (!database) throw new Error("The isolated test database connection is unavailable.");
+    const name = `Legacy Migration Extra ${testRunId}`;
+    const definition = { key: "legacy-migration-extra", name, unitPrice: 17, method: "PER_NAIL" };
+    await Promise.all([
+      Service.collection.updateOne({ _id: service._id }, { $set: { extras: [definition] } }),
+      Service.collection.updateOne({ _id: pedicure._id }, { $set: { extras: [{ ...definition, key: "legacy-migration-extra-alt" }] } }),
+    ]);
+    const bookingCount = await Booking.countDocuments();
+
+    const dryRun = await inspectIndependentExtrasMigration(database);
+    expect(dryRun).toMatchObject({ extrasToCreate: [expect.objectContaining({ name, unitPrice: 17, method: "PER_NAIL" })], duplicateDefinitionsToMerge: 1, serviceRecordsToUpdate: 2, conflicts: [] });
+    expect(await Extra.findOne({ nameNormalized: name.toLowerCase() })).toBeNull();
+    expect((await Service.collection.findOne({ _id: service._id }))?.extras).toBeDefined();
+
+    const firstRun = await migrateIndependentExtras(database);
+    expect(firstRun).toMatchObject({ independentExtrasCreated: 1, duplicateDefinitionsMerged: 1, servicesUpdated: 2, historicalBookingsChanged: 0 });
+    const migrated = await Extra.findOne({ nameNormalized: name.toLowerCase() }).lean();
+    expect(migrated).toMatchObject({ name, unitPrice: 17, method: "PER_NAIL", active: true });
+    cleanupExtraIds.push(new mongoose.Types.ObjectId(String(migrated?._id)));
+    expect((await Service.collection.findOne({ _id: service._id }))?.extras).toBeUndefined();
+    expect((await Service.collection.findOne({ _id: pedicure._id }))?.extras).toBeUndefined();
+    expect(await Booking.countDocuments()).toBe(bookingCount);
+
+    const secondRun = await migrateIndependentExtras(database);
+    expect(secondRun).toMatchObject({ independentExtrasCreated: 0, duplicateDefinitionsMerged: 0, servicesUpdated: 0, historicalBookingsChanged: 0 });
+
+    await Service.collection.updateOne({ _id: service._id }, { $set: { extras: [{ key: extraFixture.key, name: extraFixture.name, unitPrice: extraFixture.unitPrice, method: extraFixture.method }] } });
+    const existingPlan = await inspectIndependentExtrasMigration(database);
+    expect(existingPlan).toMatchObject({ extrasToCreate: [], conflicts: [] });
+    expect(await migrateIndependentExtras(database)).toMatchObject({ independentExtrasCreated: 0, servicesUpdated: 1 });
+    expect(await Extra.countDocuments({ key: extraFixture.key })).toBe(1);
+
+    const conflictingName = `Legacy Conflict Extra ${testRunId}`;
+    const conflictingDefinitions = [
+      { key: "legacy-conflict-a", name: conflictingName, unitPrice: 20, method: "PER_DESIGN" },
+      { key: "legacy-conflict-b", name: conflictingName, unitPrice: 25, method: "PER_DESIGN" },
+    ];
+    await Promise.all([
+      Service.collection.updateOne({ _id: service._id }, { $set: { extras: [conflictingDefinitions[0]] } }),
+      Service.collection.updateOne({ _id: repair._id }, { $set: { extras: [conflictingDefinitions[1]] } }),
+    ]);
+    const priceConflict = await inspectIndependentExtrasMigration(database);
+    expect(priceConflict.conflicts).toHaveLength(1);
+    await expect(migrateIndependentExtras(database)).rejects.toThrow(/Conflicting legacy definitions/);
+    expect(await Extra.findOne({ name: conflictingName })).toBeNull();
+    expect((await Service.collection.findOne({ _id: service._id }))?.extras).toEqual([conflictingDefinitions[0]]);
+    expect((await Service.collection.findOne({ _id: repair._id }))?.extras).toEqual([conflictingDefinitions[1]]);
+
+    const methodConflictName = `Legacy Method Conflict ${testRunId}`;
+    await Promise.all([
+      Service.collection.updateOne({ _id: service._id }, { $set: { extras: [{ key: "method-conflict-a", name: methodConflictName, unitPrice: 30, method: "PER_DESIGN" }] } }),
+      Service.collection.updateOne({ _id: repair._id }, { $set: { extras: [{ key: "method-conflict-b", name: methodConflictName, unitPrice: 30, method: "PER_NAIL" }] } }),
+    ]);
+    expect((await inspectIndependentExtrasMigration(database)).conflicts).toHaveLength(1);
+    await expect(migrateIndependentExtras(database)).rejects.toThrow(/Conflicting legacy definitions/);
+    expect((await Service.collection.findOne({ _id: service._id }))?.extras).toHaveLength(1);
+    expect((await Service.collection.findOne({ _id: repair._id }))?.extras).toHaveLength(1);
   });
 });

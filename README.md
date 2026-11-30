@@ -28,15 +28,47 @@ The application reads only `MONGODB_URI`. Integration-test setup requires `MONGO
 1. Use Node.js 20.9 or newer. Use MongoDB Atlas for local application development.
 2. Copy `.env.example` to `.env.local`, then set the Atlas development connection and local values. Keep `.env.local` private.
 3. Run `npm install`, then `npm run dev`.
-4. Open `http://localhost:3000`. Sign in at `/admin` after seeding the administrator with `npm run seed:admin`.
+4. Configure the administrator environment variables below, then open `http://localhost:3000/admin`.
 
 ## Customer booking flow
 
-Customers select a public service and use **Book now** to open `/cart?service=<id>`. The service is preselected and shown with its image, description and price. Customers choose a date, then select a time returned by the server's current availability calculation. Name, phone and email are required; notes are optional. After saving the request, the customer receives a pending receipt and the configured admin recipients receive a new request alert. The customer receives another email automatically after approval or rejection.
+Customers select one or more services or packages, then choose optional extras independently in a separate **Optional Extras** section. Active extras are loaded from the database, and each extra shows its per-nail or per-design price, quantity and subtotal. Selecting services does not filter or duplicate extras. Customers choose a date, then select a time returned by the server's current availability calculation. Name, phone and email are required; notes are optional. After saving the request, the customer receives a pending receipt and the configured admin recipients receive a new request alert. The customer receives another email automatically after approval or rejection.
+
+Booking submissions send catalogue IDs and quantities, not prices. For example:
+
+```json
+{
+  "items": [{ "serviceId": "SERVICE_ID" }],
+  "extras": [
+    { "extraId": "EXTRA_ID", "quantity": 5 },
+    { "extraId": "ANOTHER_EXTRA_ID", "quantity": 2 }
+  ],
+  "name": "Customer Name",
+  "phone": "0812345678",
+  "email": "customer@example.com",
+  "date": "2026-12-05",
+  "time": "10:00"
+}
+```
+
+The server validates that each selected service, package and extra is active, then loads current catalogue prices and calculates the total. Extras are independent of services and package components. New booking records preserve each extra's ID, name, charging method, unit price, quantity and subtotal; old booking snapshots remain unchanged and readable.
 
 Each request is stored as `PENDING` and receives a sequential reference such as `#SBS1`. A request is not an appointment confirmation. The studio reviews it in `/admin` and approves it at the requested or another available time, or rejects it with an optional reason. Customers receive the decision by email. Pending requests do not reserve appointment time. Approval rechecks availability and retains the MongoDB atomic reservation and overlap protection.
 
 There is no payment step. Email is the official booking communication channel; phone is retained for reference only.
+
+## Administrator authentication
+
+The application has one administrator configured only through server-side environment variables. It does not create, read or write an administrator collection; any legacy records remain untouched. There is no registration, password reset or database credential lookup. Set these values in `.env.local` for local development and in the Vercel project's **Settings → Environment Variables** for each deployment environment:
+
+| Variable | Purpose |
+| --- | --- |
+| `ADMIN_NAME` | Display name shown in the admin dashboard |
+| `ADMIN_EMAIL` | Sign-in email; comparison ignores case and surrounding whitespace |
+| `ADMIN_PASSWORD` | Private sign-in password (at least 12 characters), compared directly and never stored in MongoDB |
+| `ADMIN_SESSION_SECRET` | Separate random secret used only to sign admin sessions; use at least 32 bytes |
+
+Use unique private values; never add real credentials to `.env.example`, source control, or `NEXT_PUBLIC_*` variables. A missing or invalid setting disables sign-in. `AUTH_SECRET` is a separate server-only secret used for booking idempotency fingerprints, not admin sessions. After changing admin configuration in Vercel, redeploy so the server receives the new values. Sign in at `/admin`; the server issues an eight-hour, HttpOnly, SameSite=Strict cookie that is Secure in production. Login attempts are rate limited.
 
 ## Zoho SMTP configuration
 
@@ -64,7 +96,7 @@ Services and packages do not require appointment-length configuration or confirm
 
 ## Admin and service setup
 
-Admin APIs require an HTTP-only, `SameSite=Strict` signed session cookie. Sessions expire after eight hours; sign-in uses a MongoDB-backed fixed-window limiter. Seed or reset the administrator from `.env.local` with `npm run seed:admin`; the password is stored as a salted scrypt hash.
+Admin pages and APIs verify the signed session on the server. Cookie-authenticated mutations reject cross-origin requests. Logging out clears the session cookie.
 
 ### Approved catalogue
 
@@ -76,7 +108,7 @@ npm run seed:catalogue
 
 The seed is additive and idempotent: it inserts missing approved services/packages and configures only matching inactive `Setup placeholder` service records. Other existing catalogue records are left unchanged. It never resets collections or changes bookings. Run it separately for each intended Atlas environment. In a production shell, set `CONFIRM_PRODUCTION_CATALOGUE_SEED=yes` before running it. Services do not need appointment-length settings to be booked. Price-pending additional services remain visible as “Price to be confirmed”; an admin must confirm the total with the customer before approval.
 
-Before enabling the seeded catalogue, review existing services in the admin catalogue and compare names, categories, prices, descriptions and booking history with the approved list. Deactivate obsolete services from the admin screen so they are archived (rather than removed when bookings reference them); check that no active package depends on a service you plan to deactivate. Then run the seed and confirm the intended services and package components in `/admin`. The seed does not archive arbitrary old services or overwrite customized services, booking snapshots, customer bookings or administrator accounts.
+Before enabling the seeded catalogue, review existing services in the admin catalogue and compare names, categories, prices, descriptions and booking history with the approved list. Deactivate obsolete services from the admin screen so they are archived (rather than removed when bookings reference them); check that no active package depends on a service you plan to deactivate. Then run the seed and confirm the intended services and package components in `/admin`. The seed does not archive arbitrary old services or overwrite customized services, booking snapshots, customer bookings or authentication configuration.
 
 | Category | Services and approved prices |
 | --- | --- |
@@ -86,17 +118,56 @@ Before enabling the seeded catalogue, review existing services in the admin cata
 | Nail Care | Buff N' Shine R70 |
 | Additional Services | Acrylic Infills, Acrylic Removal / Soak-Off, Gel Removal and Nail Repair - prices to be confirmed |
 
-Optional extras are stored on compatible services: Nail Art (Gems/Rhinestones) R15 per nail, Chrome R20 per nail, 3D Effect R30 per design and Marble Effect R10 per design. Customers choose quantities on the booking page; the server checks compatibility and calculates each line. The browser never supplies an authoritative price.
+Extras live in their own `extras` collection and are managed independently under **Admin → Services → Extras**. Admins can add, edit, activate, deactivate or remove extras without editing services. The initial catalogue seeds Nail Art (Gems/Rhinestones) R15 per nail, Chrome R20 per nail, 3D Effect R30 per design and Marble Effect R10 per design; these values are database seed data, not hardcoded booking UI options. Customers can choose any active extra with any service or package. The server validates the extra and quantity and calculates all prices; browser-submitted prices are ignored.
 
-The five initial combinations are Plain Set + Plain Pedicure (R260), Ombré Set + Plain Pedicure (R280), French Set + French Pedicure (R320), Plain Gel Set + Plain Gel Pedicure (R210), and Gel French Set + Gel French Pedicure (R250). Package prices are calculated from current component prices, with no discount or separate package price field. Edit services, extras, categories, images, active state and package components under **Admin → Availability & services**. Upload a service photo there later; existing default imagery remains in place until replaced. Missing images use `/images/hero.jpg`.
+The five initial combinations are Plain Set + Plain Pedicure (R260), Ombré Set + Plain Pedicure (R280), French Set + French Pedicure (R320), Plain Gel Set + Plain Gel Pedicure (R210), and Gel French Set + Gel French Pedicure (R250). Package prices are calculated from current component prices, with no discount or separate package price field. Edit services, images and active state under **Admin → Services**; manage packages and extras in their own sections. Services without an uploaded photo use the studio logo placeholder.
 
-Services with booking history or package references are archived instead of deleted. Each booking keeps the service/package name, component prices, extra quantities, per-unit prices and total as a snapshot; later catalogue edits do not change existing booking records.
+Each service has one primary image and may have ordered gallery images. The admin editor can upload several photos, promote a gallery photo to primary, change unique positive gallery order numbers, and remove images. The previous primary is retained in the gallery when another image is promoted. The public service cards continue to use the primary image; the service details view shows the large selected photo with a vertical thumbnail rail on desktop and a horizontally scrollable thumbnail strip on mobile. Legacy services with only `image` and `imagePublicId` are normalized as a primary image when read; their existing image is preserved without a data migration.
 
-Cloudinary image management is disabled unless all three Cloudinary settings are present. JPG, PNG and WebP uploads are limited to 5 MB and validated server-side.
+Services and packages with booking history or package references are archived instead of deleted. Each booking keeps the service/package name, component prices, extra quantities, per-unit prices and total as a snapshot; later catalogue edits do not change existing booking records. Extras referenced by historical bookings are archived on removal, preserving every booking snapshot.
+
+Cloudinary image management is disabled unless all three Cloudinary settings are present. JPG, PNG and WebP uploads are limited to 5 MB and validated server-side. Gallery assets are only deleted after the service record has been saved; if Cloudinary cleanup fails after a successful database update, the admin receives a cleanup warning.
 
 The public booking endpoint limits requests to five per source IP per minute. Forwarded headers are ignored unless `TRUST_PROXY_HEADERS=true` is configured behind a trusted proxy that overwrites them and prevents direct origin access.
 
 ## Safe data migration
+
+### Separate legacy service extras
+
+Back up the intended database before running the migration. Keep the backup outside the repository and verify that it can be restored to an isolated database. For example, in PowerShell with MongoDB Database Tools installed:
+
+```powershell
+$backupDirectory = "$env:LOCALAPPDATA\SboshBeautyStudio\backups"
+New-Item -ItemType Directory -Force $backupDirectory | Out-Null
+$backupPath = Join-Path $backupDirectory "before-independent-extras.archive.gz"
+mongodump --uri $env:MONGODB_URI --archive="$backupPath" --gzip
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $backupPath) -or (Get-Item $backupPath).Length -eq 0) {
+  throw "Database backup failed or produced an empty archive."
+}
+```
+
+The command is read-only by default. Run it first with `MONGODB_URI` set to the intended development database:
+
+```powershell
+npm run migrate:independent-extras
+```
+
+Review the dry-run report for existing extras, new extras to create, duplicate definitions to merge, service records to update and conflicts. The dry run makes no database writes. To apply a conflict-free plan to a local development database, explicitly pass `--apply`:
+
+```powershell
+npm run migrate:independent-extras -- --apply
+```
+
+Applying to **any remote MongoDB target** (including Atlas development) or from an environment with `NODE_ENV=production` requires both a production confirmation flag and environment variable. This intentionally conservative check still protects production if `NODE_ENV` is unset:
+
+```powershell
+$env:CONFIRM_PRODUCTION_EXTRA_MIGRATION = "yes"
+npm run migrate:independent-extras -- --apply --confirm-production
+```
+
+Only use the production confirmation after verifying and testing the backup and scheduling a maintenance window. The migration is never run by application startup, deployment or catalogue seeding. It deduplicates legacy definitions by normalized name, refuses conflicting prices or charging methods, creates and verifies independent Extra records before removing embedded service arrays, and never modifies bookings or resets/deletes collections. If it reports a conflict, resolve the catalogue conflict and run the dry run again. Repeated successful runs do not create duplicates. Do not point integration tests at any Atlas database.
+
+### Booking workflow and availability
 
 After taking a database backup, run the idempotent migration:
 
@@ -140,11 +211,11 @@ npm run test:integration
 
 ## Database reset and backup
 
-Database resets are destructive. First verify the private `MONGODB_URI` target and take a verified backup with MongoDB Database Tools (`mongodump`) or an approved native export of the application collections. Record collection names and counts, then clear only the application's model-owned collections with `deleteMany({})`; preserve indexes and unrelated collections. Verify each cleared collection is empty and reseed the administrator with `npm run seed:admin`. Keep backups outside the repository and never commit database exports or `.env.local`.
+Database resets are destructive. First verify the private `MONGODB_URI` target and take a verified backup with MongoDB Database Tools (`mongodump`) or an approved native export of the application collections. Record collection names and counts, then clear only the application's model-owned collections with `deleteMany({})`; preserve indexes and unrelated collections. Verify each cleared collection is empty. Admin access is configured through environment variables and does not require seeding or deleting administrator records. Keep backups outside the repository and never commit database exports or `.env.local`.
 
 ## Production configuration
 
-- Set a dedicated production MongoDB URI, replica-set transactions, admin credentials and a random 32+ character `AUTH_SECRET` in the deployment secret store.
+- Set a dedicated production MongoDB URI, replica-set transactions, `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, a random 32+ byte `ADMIN_SESSION_SECRET`, and a separate random 32+ character `AUTH_SECRET` in the deployment secret store.
 - Configure Zoho SMTP, `CONTACT_RECEIVER`, and the public `NEXT_PUBLIC_APP_URL`.
 - Configure HTTPS and a trusted proxy before enabling proxy header trust.
 - Review real service pricing, classifications, descriptions, photos, weekly schedules, breaks and buffers in the admin area.

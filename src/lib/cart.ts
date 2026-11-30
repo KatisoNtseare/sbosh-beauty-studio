@@ -1,7 +1,6 @@
 export type CartEntry = {
   id: string;
   kind: "service" | "package";
-  extras: Record<string, number>;
 };
 
 export const cartStorageKey = "sbosh-studio-cart";
@@ -13,7 +12,7 @@ function parseCart(raw: string): CartEntry[] {
   try {
     const parsed: unknown = JSON.parse(raw || "[]");
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is CartEntry => Boolean(entry && typeof entry === "object" && typeof entry.id === "string" && ["service", "package"].includes(entry.kind) && entry.extras && typeof entry.extras === "object"));
+    return parsed.filter((entry): entry is CartEntry => Boolean(entry && typeof entry === "object" && typeof entry.id === "string" && ["service", "package"].includes(entry.kind)));
   } catch { return []; }
 }
 
@@ -51,7 +50,7 @@ export function saveCart(entries: CartEntry[]) {
 export function addCartEntry(entry: Pick<CartEntry, "id" | "kind">) {
   const current = readCart();
   if (current.some((item) => item.id === entry.id && item.kind === entry.kind)) return { entries: current, added: false };
-  const entries = [...current, { ...entry, extras: {} }];
+  const entries = [...current, entry];
   saveCart(entries);
   return { entries, added: true };
 }

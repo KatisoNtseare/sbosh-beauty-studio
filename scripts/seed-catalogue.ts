@@ -2,7 +2,8 @@ import { loadEnvConfig } from "@next/env";
 import mongoose from "mongoose";
 import Service from "../src/models/Service";
 import ServicePackage from "../src/models/ServicePackage";
-import { initialCataloguePackages, initialCatalogueServices } from "../src/lib/catalogue-seed-data";
+import Extra from "../src/models/Extra";
+import { initialCatalogueExtras, initialCataloguePackages, initialCatalogueServices } from "../src/lib/catalogue-seed-data";
 import { classifyService } from "../src/lib/domain";
 
 loadEnvConfig(process.cwd());
@@ -31,6 +32,11 @@ async function main() {
       const saved = await Service.findOne({ name: item.name }).select("_id").lean();
       if (saved) byName.set(item.name, saved._id);
     }
+    let insertedExtras = 0;
+    for (const [index, item] of initialCatalogueExtras.entries()) {
+      const result = await Extra.updateOne({ key: item.key }, { $setOnInsert: { ...item, nameNormalized: item.name.toLowerCase(), description: "", active: true, displayOrder: index * 10 } }, { upsert: true });
+      insertedExtras += result.upsertedCount;
+    }
     let createdPackages = 0;
     for (const [index, item] of initialCataloguePackages.entries()) {
       const serviceIds = item.serviceNames.map((component) => byName.get(component));
@@ -38,7 +44,7 @@ async function main() {
       const result = await ServicePackage.updateOne({ name: item.name }, { $setOnInsert: { name: item.name, serviceIds: serviceIds as mongoose.Types.ObjectId[], description: "A paired manicure and pedicure, priced at the combined service total.", active: true, displayOrder: index * 10, image: "/images/hero.jpg" } }, { upsert: true });
       createdPackages += result.upsertedCount;
     }
-    console.log(`Catalogue seed complete: ${insertedServices} service(s) added, ${activatedTemplates} inactive setup template(s) configured, and ${createdPackages} package(s) added. Existing catalogue records were left unchanged.`);
+    console.log(`Catalogue seed complete: ${insertedServices} service(s) added, ${activatedTemplates} inactive setup template(s) configured, ${insertedExtras} extra(s) added, and ${createdPackages} package(s) added. Existing catalogue records were left unchanged.`);
   } finally { await mongoose.disconnect(); }
 }
 
