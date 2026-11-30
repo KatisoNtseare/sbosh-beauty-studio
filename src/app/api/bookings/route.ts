@@ -6,7 +6,7 @@ import Booking from "@/models/Booking";
 import Availability from "@/models/Availability";
 import { validateCustomerFields } from "@/lib/domain";
 import { loadCatalogueQuote } from "@/lib/catalogue";
-import { bookingSubmissionFingerprint, sameBookingSubmission, type BookingLineSubmission, type BookingSubmission } from "@/lib/idempotency";
+import { bookingSubmissionFingerprint, sameBookingSubmission, type BookingLineSubmission, type BookingSubmission, type ExtraSubmission } from "@/lib/idempotency";
 import { requestIp, withinRateLimit } from "@/lib/rate-limit";
 import { nextBookingReference } from "@/lib/booking-reference";
 import { releaseInterval, reserveInterval } from "@/lib/reservations";
@@ -14,27 +14,37 @@ import { sendBookingEmail } from "@/lib/booking-email";
 
 function parseItems(body: Record<string, unknown>): BookingLineSubmission[] | null {
   const source = body.items === undefined
-    ? [{ ...(typeof body.serviceId === "string" ? { serviceId: body.serviceId } : {}), ...(typeof body.packageId === "string" ? { packageId: body.packageId } : {}), extras: body.extras ?? [] }]
+    ? [{ ...(typeof body.serviceId === "string" ? { serviceId: body.serviceId } : {}), ...(typeof body.packageId === "string" ? { packageId: body.packageId } : {}) }]
     : body.items;
   if (!Array.isArray(source) || source.length < 1 || source.length > 8) return null;
-  let extraCount = 0;
   const items: BookingLineSubmission[] = [];
   for (const value of source) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const item = value as Record<string, unknown>;
     const serviceId = typeof item.serviceId === "string" ? item.serviceId.trim() : "";
     const packageId = typeof item.packageId === "string" ? item.packageId.trim() : "";
-    if (Boolean(serviceId) === Boolean(packageId) || (serviceId && !mongoose.isValidObjectId(serviceId)) || (packageId && !mongoose.isValidObjectId(packageId)) || !Array.isArray(item.extras)) return null;
-    extraCount += item.extras.length;
-    if (extraCount > 20) return null;
-    items.push({ ...(serviceId ? { serviceId } : { packageId }), extras: item.extras as { key: string; quantity: number }[] });
+    if (Boolean(serviceId) === Boolean(packageId) || (serviceId && !mongoose.isValidObjectId(serviceId)) || (packageId && !mongoose.isValidObjectId(packageId)) || item.extras !== undefined) return null;
+    items.push({ ...(serviceId ? { serviceId } : { packageId }) });
   }
   return items;
 }
 
-function submissionFor(customer: NonNullable<ReturnType<typeof validateCustomerFields>>, items: BookingLineSubmission[], date: string, time: string): BookingSubmission {
-  if (items.length === 1) return { customer, ...items[0], date, time };
-  return { customer, items, date, time };
+function parseExtras(body: Record<string, unknown>): ExtraSubmission[] | null {
+  const source = body.extras ?? [];
+  if (!Array.isArray(source) || source.length > 20) return null;
+  const extras: ExtraSubmission[] = [];
+  for (const value of source) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const item = value as Record<string, unknown>;
+    if (typeof item.extraId !== "string" || !mongoose.isValidObjectId(item.extraId) || !Number.isInteger(item.quantity) || Number(item.quantity) < 1 || Number(item.quantity) > 10) return null;
+    extras.push({ extraId: item.extraId.toLowerCase(), quantity: Number(item.quantity) });
+  }
+  if (new Set(extras.map((item) => item.extraId.toLowerCase())).size !== extras.length) return null;
+  return extras;
+}
+
+function submissionFor(customer: NonNullable<ReturnType<typeof validateCustomerFields>>, items: BookingLineSubmission[], extras: ExtraSubmission[], date: string, time: string): BookingSubmission {
+  return { customer, items, extras, date, time };
 }
 
 export async function POST(request: Request) {
@@ -54,11 +64,12 @@ export async function POST(request: Request) {
     const date = String(body.date ?? "");
     const time = String(body.time ?? "");
     const items = parseItems(body);
+    const extras = parseExtras(body);
     const submittedKey = request.headers.get("idempotency-key")?.trim();
     if (submittedKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(submittedKey)) return Response.json({ error: "Invalid submission key." }, { status: 400 });
-    if (!validCalendarDate(date) || !/^\d{2}:\d{2}$/.test(time) || minute(time) < 0 || !items) return Response.json({ error: "Choose a valid preferred date, time and service or package." }, { status: 400 });
+    if (!validCalendarDate(date) || !/^\d{2}:\d{2}$/.test(time) || minute(time) < 0 || !items || !extras) return Response.json({ error: "Choose a valid preferred date, time, service or package, and extras." }, { status: 400 });
     idempotencyKey = submittedKey || randomBytes(16).toString("hex");
-    submitted = submissionFor(customer, items, date, time);
+    submitted = submissionFor(customer, items, extras, date, time);
     const secret = process.env.AUTH_SECRET ?? "";
     const fingerprint = bookingSubmissionFingerprint(submitted, secret);
     const prior = await Booking.findOne({ idempotencyKey }).select("+idempotencyFingerprint").lean();
@@ -68,7 +79,7 @@ export async function POST(request: Request) {
     }
     if (!validDate(date)) return Response.json({ error: "Choose a valid future date." }, { status: 400 });
     let quote;
-    try { quote = await loadCatalogueQuote({ items }); }
+    try { quote = await loadCatalogueQuote({ items, extras }); }
     catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Choose available services." }, { status: 400 }); }
     const settings = await Availability.findOne().select("slotMinutes bufferMinutes").lean();
     const reservation = calculateBookingReservation();

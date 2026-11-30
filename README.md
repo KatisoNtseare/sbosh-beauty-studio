@@ -32,7 +32,26 @@ The application reads only `MONGODB_URI`. Integration-test setup requires `MONGO
 
 ## Customer booking flow
 
-Customers select a public service and use **Book now** to open `/cart?service=<id>`. The service is preselected and shown with its image, description and price. Customers choose a date, then select a time returned by the server's current availability calculation. Name, phone and email are required; notes are optional. After saving the request, the customer receives a pending receipt and the configured admin recipients receive a new request alert. The customer receives another email automatically after approval or rejection.
+Customers select one or more services or packages, then choose optional extras independently in a separate **Optional Extras** section. Active extras are loaded from the database, and each extra shows its per-nail or per-design price, quantity and subtotal. Selecting services does not filter or duplicate extras. Customers choose a date, then select a time returned by the server's current availability calculation. Name, phone and email are required; notes are optional. After saving the request, the customer receives a pending receipt and the configured admin recipients receive a new request alert. The customer receives another email automatically after approval or rejection.
+
+Booking submissions send catalogue IDs and quantities, not prices. For example:
+
+```json
+{
+  "items": [{ "serviceId": "SERVICE_ID" }],
+  "extras": [
+    { "extraId": "EXTRA_ID", "quantity": 5 },
+    { "extraId": "ANOTHER_EXTRA_ID", "quantity": 2 }
+  ],
+  "name": "Customer Name",
+  "phone": "0812345678",
+  "email": "customer@example.com",
+  "date": "2026-12-05",
+  "time": "10:00"
+}
+```
+
+The server validates that each selected service, package and extra is active, then loads current catalogue prices and calculates the total. Extras are independent of services and package components. New booking records preserve each extra's ID, name, charging method, unit price, quantity and subtotal; old booking snapshots remain unchanged and readable.
 
 Each request is stored as `PENDING` and receives a sequential reference such as `#SBS1`. A request is not an appointment confirmation. The studio reviews it in `/admin` and approves it at the requested or another available time, or rejects it with an optional reason. Customers receive the decision by email. Pending requests do not reserve appointment time. Approval rechecks availability and retains the MongoDB atomic reservation and overlap protection.
 
@@ -86,17 +105,50 @@ Before enabling the seeded catalogue, review existing services in the admin cata
 | Nail Care | Buff N' Shine R70 |
 | Additional Services | Acrylic Infills, Acrylic Removal / Soak-Off, Gel Removal and Nail Repair - prices to be confirmed |
 
-Optional extras are stored on compatible services: Nail Art (Gems/Rhinestones) R15 per nail, Chrome R20 per nail, 3D Effect R30 per design and Marble Effect R10 per design. Customers choose quantities on the booking page; the server checks compatibility and calculates each line. The browser never supplies an authoritative price.
+Extras live in their own `extras` collection and are managed independently under **Admin → Services → Extras**. Admins can add, edit, activate, deactivate or remove extras without editing services. The initial catalogue seeds Nail Art (Gems/Rhinestones) R15 per nail, Chrome R20 per nail, 3D Effect R30 per design and Marble Effect R10 per design; these values are database seed data, not hardcoded booking UI options. Customers can choose any active extra with any service or package. The server validates the extra and quantity and calculates all prices; browser-submitted prices are ignored.
 
-The five initial combinations are Plain Set + Plain Pedicure (R260), Ombré Set + Plain Pedicure (R280), French Set + French Pedicure (R320), Plain Gel Set + Plain Gel Pedicure (R210), and Gel French Set + Gel French Pedicure (R250). Package prices are calculated from current component prices, with no discount or separate package price field. Edit services, extras, categories, images, active state and package components under **Admin → Availability & services**. Upload a service photo there later; existing default imagery remains in place until replaced. Missing images use `/images/hero.jpg`.
+The five initial combinations are Plain Set + Plain Pedicure (R260), Ombré Set + Plain Pedicure (R280), French Set + French Pedicure (R320), Plain Gel Set + Plain Gel Pedicure (R210), and Gel French Set + Gel French Pedicure (R250). Package prices are calculated from current component prices, with no discount or separate package price field. Edit services, images and active state under **Admin → Services**; manage packages and extras in their own sections. Existing default imagery remains until replaced. Missing images use `/images/hero.jpg`.
 
-Services with booking history or package references are archived instead of deleted. Each booking keeps the service/package name, component prices, extra quantities, per-unit prices and total as a snapshot; later catalogue edits do not change existing booking records.
+Services and packages with booking history or package references are archived instead of deleted. Each booking keeps the service/package name, component prices, extra quantities, per-unit prices and total as a snapshot; later catalogue edits do not change existing booking records. Extras referenced by historical bookings are archived on removal, preserving every booking snapshot.
 
 Cloudinary image management is disabled unless all three Cloudinary settings are present. JPG, PNG and WebP uploads are limited to 5 MB and validated server-side.
 
 The public booking endpoint limits requests to five per source IP per minute. Forwarded headers are ignored unless `TRUST_PROXY_HEADERS=true` is configured behind a trusted proxy that overwrites them and prevents direct origin access.
 
 ## Safe data migration
+
+### Separate legacy service extras
+
+Back up the intended database before running the migration. Keep the backup outside the repository and verify that it can be restored to an isolated database. For example, in PowerShell with MongoDB Database Tools installed:
+
+```powershell
+$backupDirectory = "$env:LOCALAPPDATA\SboshBeautyStudio\backups"
+New-Item -ItemType Directory -Force $backupDirectory | Out-Null
+$backupPath = Join-Path $backupDirectory "before-independent-extras.archive.gz"
+mongodump --uri $env:MONGODB_URI --archive="$backupPath" --gzip
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $backupPath) -or (Get-Item $backupPath).Length -eq 0) {
+  throw "Database backup failed or produced an empty archive."
+}
+```
+
+Run the migration from a development shell with `MONGODB_URI` set to the development Atlas database:
+
+```powershell
+npm run migrate:independent-extras
+```
+
+The migration deduplicates legacy definitions by normalized name, refuses conflicting prices or charging methods, creates and verifies independent Extra records before removing the embedded service arrays, and does not modify bookings. It is idempotent. If it reports a conflict, it leaves embedded service data in place; resolve the catalogue conflict and run it again. It never resets collections or deletes bookings.
+
+For production, first verify and test the backup, schedule a maintenance window, and ensure the deployment environment sets `NODE_ENV=production` and the intended production `MONGODB_URI`. Only then explicitly confirm and run:
+
+```powershell
+$env:CONFIRM_PRODUCTION_EXTRA_MIGRATION = "yes"
+npm run migrate:independent-extras
+```
+
+Run this command once per target database, using the matching database credentials and backup. Do not point integration tests at either Atlas database.
+
+### Booking workflow and availability
 
 After taking a database backup, run the idempotent migration:
 

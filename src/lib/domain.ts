@@ -1,5 +1,6 @@
 export type ServiceClassification = "LASHES" | "NAILS" | "TOES" | "GENERAL";
-export type ServiceFields = { name: string; description: string; fullDescription: string; category: string; classification: ServiceClassification; priceLabel: string; price?: number; priceConfirmed: boolean; extras: { key: string; name: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN" }[]; minimumPrice?: number; maximumPrice?: number; displayOrder: number; active: boolean };
+export type ServiceFields = { name: string; description: string; fullDescription: string; category: string; classification: ServiceClassification; priceLabel: string; price?: number; priceConfirmed: boolean; minimumPrice?: number; maximumPrice?: number; displayOrder: number; active: boolean };
+export type ExtraFields = { key: string; name: string; nameNormalized: string; description: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN"; displayOrder: number; active: boolean };
 export type CustomerFields = { name: string; phone: string; email: string; description: string };
 
 export function classifyService(category: unknown, name: unknown): ServiceClassification {
@@ -43,21 +44,20 @@ export function validateServiceFields(body: Record<string, unknown>): ServiceFie
   const maximumPrice = body.maximumPrice === "" || body.maximumPrice == null ? undefined : Number(body.maximumPrice);
   const price = body.price === "" || body.price == null ? undefined : Number(body.price);
   const displayOrder = body.displayOrder == null ? 0 : Number(body.displayOrder);
-  const rawExtras = body.extras === undefined ? [] : body.extras;
-  if (!Array.isArray(rawExtras) || rawExtras.length > 20) return null;
-  const extras: ServiceFields["extras"] = [];
-  const seen = new Set<string>();
-  for (const raw of rawExtras) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const item = raw as Record<string, unknown>;
-    const key = String(item.key ?? "").trim(); const extraName = String(item.name ?? "").trim();
-    const unitPrice = Number(item.unitPrice); const method = item.method;
-    if (!/^[a-z0-9][a-z0-9_-]{1,79}$/i.test(key) || seen.has(key) || extraName.length < 2 || extraName.length > 100 || !Number.isSafeInteger(unitPrice) || unitPrice < 1 || !["PER_NAIL", "PER_DESIGN"].includes(String(method))) return null;
-    seen.add(key); extras.push({ key, name: extraName, unitPrice, method: method as "PER_NAIL" | "PER_DESIGN" });
-  }
   if (name.length < 2 || name.length > 100 || description.length > 500 || fullDescription.length > 3000 || category.length < 2 || category.length > 80 || priceLabel.length > 100 || !Number.isInteger(displayOrder) || displayOrder < 0 || displayOrder > 10_000 || (price !== undefined && (!Number.isSafeInteger(price) || price < 1)) || (body.priceConfirmed === true && price === undefined) || (minimumPrice !== undefined && (!Number.isFinite(minimumPrice) || minimumPrice < 0)) || (maximumPrice !== undefined && (!Number.isFinite(maximumPrice) || maximumPrice < 0)) || (minimumPrice !== undefined && maximumPrice !== undefined && maximumPrice < minimumPrice)) return null;
   const priceConfirmed = body.priceConfirmed === true && price !== undefined;
-  return { name, description, fullDescription, category, classification, priceLabel, price, priceConfirmed, extras, minimumPrice, maximumPrice, displayOrder, active: body.active !== false };
+  return { name, description, fullDescription, category, classification, priceLabel, price, priceConfirmed, minimumPrice, maximumPrice, displayOrder, active: body.active !== false };
+}
+
+export function validateExtraFields(body: Record<string, unknown>): ExtraFields | null {
+  const key = String(body.key ?? "").trim().toLowerCase();
+  const name = String(body.name ?? "").trim();
+  const description = String(body.description ?? "").trim();
+  const unitPrice = body.unitPrice === "" || body.unitPrice == null ? NaN : Number(body.unitPrice);
+  const method = String(body.method ?? "");
+  const displayOrder = body.displayOrder == null ? 0 : Number(body.displayOrder);
+  if (!/^[a-z0-9][a-z0-9_-]{1,79}$/.test(key) || name.length < 2 || name.length > 100 || description.length > 500 || !Number.isSafeInteger(unitPrice) || unitPrice < 1 || !["PER_NAIL", "PER_DESIGN"].includes(method) || !Number.isInteger(displayOrder) || displayOrder < 0 || displayOrder > 10_000) return null;
+  return { key, name, nameNormalized: name.toLowerCase(), description, unitPrice, method: method as ExtraFields["method"], displayOrder, active: body.active !== false };
 }
 
 export function snapshotService(service: Record<string, unknown>) {
@@ -77,7 +77,6 @@ export function snapshotService(service: Record<string, unknown>) {
     maximumPrice: service.maximumPrice,
     category: service.category,
     classification,
-    extras: Array.isArray(service.extras) ? service.extras : [],
   };
 }
 

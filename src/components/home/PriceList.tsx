@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { FiTag } from "react-icons/fi";
 
-type Extra = { key: string; name: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN"; componentName?: string };
 type PriceItem = {
   _id: string;
   name: string;
@@ -13,7 +12,6 @@ type PriceItem = {
   priceConfirmed: boolean;
   isPackage?: boolean;
   components?: { name: string }[];
-  extras?: Extra[];
 };
 
 function priceFor(item: PriceItem) {
@@ -30,7 +28,6 @@ function CategoryCard({ category, items }: { category: string; items: PriceItem[
           <dd className="shrink-0 text-right text-sm font-semibold text-deep-berry">{priceFor(item)}</dd>
         </div>
         {item.components?.length ? <p className="mt-1 text-xs leading-5 text-dark-text/70">Includes {item.components.map((component) => component.name).join(" + ")}</p> : null}
-        {item.extras?.map((extra) => <p key={extra.key} className="mt-2 flex justify-between gap-4 pl-3 text-xs text-dark-text/75"><span>{extra.name}{extra.componentName ? ` · ${extra.componentName}` : ""} <span className="text-dark-text/60">({extra.method === "PER_NAIL" ? "per nail" : "per design"})</span></span><span className="shrink-0 font-semibold text-deep-berry">R{extra.unitPrice}</span></p>)}
       </div>)}
     </dl>
   </section>;

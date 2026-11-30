@@ -1,8 +1,9 @@
 import mongoose from "mongoose";
 import type { CatalogueExtra, ExtraSelection } from "@/lib/catalogue-pricing";
-import { calculateCatalogueTotal, calculateExtraLines } from "@/lib/catalogue-pricing";
+import { calculateCatalogueTotal, calculateExtraLines, calculatePackagePrice } from "@/lib/catalogue-pricing";
 import Service from "@/models/Service";
 import ServicePackage from "@/models/ServicePackage";
+import Extra from "@/models/Extra";
 import { defaultCatalogueImage } from "@/lib/brand";
 
 const catalogueImage = (image?: string) => image && image !== "/images/hero.jpg" ? image : defaultCatalogueImage;
@@ -12,7 +13,6 @@ type PricedService = {
   name: string;
   price?: number;
   priceConfirmed?: boolean;
-  extras?: CatalogueExtra[];
   active?: boolean;
   image?: string;
   description?: string;
@@ -21,11 +21,13 @@ type PricedService = {
   classification?: string;
 };
 
-export function buildServiceQuote(service: PricedService, selections: ExtraSelection[]) {
+function basePrice(service: PricedService) {
+  return service.priceConfirmed && typeof service.price === "number" ? service.price : null;
+}
+
+export function buildServiceQuote(service: PricedService) {
   if (service.active === false) throw new Error("That service is no longer available.");
-  const extras = calculateExtraLines(service.extras ?? [], selections).map((line) => ({ ...line, componentId: String(service._id), componentName: service.name }));
-  const basePrice = service.priceConfirmed && typeof service.price === "number" ? service.price : null;
-  const totalPrice = calculateCatalogueTotal(basePrice, extras.map((line) => line.subtotal));
+  const price = basePrice(service);
   return {
     service: {
       id: service._id,
@@ -34,15 +36,13 @@ export function buildServiceQuote(service: PricedService, selections: ExtraSelec
       fullDescription: service.fullDescription ?? "",
       image: catalogueImage(service.image),
       price: service.price,
-      priceConfirmed: basePrice !== null,
+      priceConfirmed: price !== null,
       category: service.category ?? "Nail care",
       classification: service.classification,
       components: [],
       isPackage: false,
     },
-    extras,
-    totalPrice,
-    priceNeedsConfirmation: totalPrice === null,
+    price,
   };
 }
 
@@ -56,27 +56,15 @@ export function validatePackageFields(body: Record<string, unknown>) {
   return { name, description, displayOrder, active: body.active !== false, serviceIds };
 }
 
-export async function buildPackageQuote(servicePackage: {
+export function buildPackageQuote(servicePackage: {
   _id: mongoose.Types.ObjectId | string;
   name: string;
   description?: string;
   image?: string;
-  serviceIds?: unknown[];
-}, components: PricedService[], selections: ExtraSelection[]) {
+}, components: PricedService[]) {
   if (!components.length || components.some((component) => component.active === false)) throw new Error("This package is no longer available.");
-  const allowedExtras = components.flatMap((component) => (component.extras ?? []).map((extra) => ({
-    ...extra,
-    key: `${String(component._id)}:${extra.key}`,
-    componentId: String(component._id),
-    componentName: component.name,
-  })));
-  const selected = calculateExtraLines(allowedExtras, selections).map((line) => {
-    const extra = allowedExtras.find((item) => item.key === line.key)!;
-    return { ...line, componentId: extra.componentId, componentName: extra.componentName };
-  });
-  const prices = components.map((component) => component.priceConfirmed && typeof component.price === "number" ? component.price : null);
-  const basePrice = prices.some((price) => price === null) ? null : prices.reduce<number>((sum, price) => sum + (price ?? 0), 0);
-  const totalPrice = calculateCatalogueTotal(basePrice, selected.map((line) => line.subtotal));
+  const prices = components.map(basePrice);
+  const price = calculatePackagePrice(prices);
   return {
     service: {
       id: servicePackage._id,
@@ -85,64 +73,67 @@ export async function buildPackageQuote(servicePackage: {
       fullDescription: components.map((component) => component.name).join(" + "),
       image: catalogueImage(servicePackage.image),
       category: "Combination Packages",
-      price: basePrice ?? undefined,
-      priceConfirmed: basePrice !== null,
+      price: price ?? undefined,
+      priceConfirmed: price !== null,
       isPackage: true,
       components: components.map((component) => ({ id: component._id, name: component.name, price: component.priceConfirmed ? component.price : undefined })),
     },
-    extras: selected,
-    totalPrice,
-    priceNeedsConfirmation: totalPrice === null,
+    price,
   };
 }
 
-type CatalogueRequest = { serviceId?: string; packageId?: string; extras?: ExtraSelection[] };
+type CatalogueRequest = { serviceId?: string; packageId?: string };
 
 async function loadSingleCatalogueQuote(input: CatalogueRequest) {
   const serviceId = input.serviceId?.trim() ?? "";
   const packageId = input.packageId?.trim() ?? "";
   if (Boolean(serviceId) === Boolean(packageId)) throw new Error("Choose one service or package.");
   if ((serviceId && !mongoose.isValidObjectId(serviceId)) || (packageId && !mongoose.isValidObjectId(packageId))) throw new Error("Choose a valid service or package.");
-  const selections = input.extras ?? [];
   if (serviceId) {
     const service = await Service.findOne({ _id: serviceId, active: true }).lean();
     if (!service) throw new Error("That service is no longer available.");
-    return buildServiceQuote(service as unknown as PricedService, selections);
+    return buildServiceQuote(service as unknown as PricedService);
   }
   const item = await ServicePackage.findOne({ _id: packageId, active: true }).lean();
   if (!item) throw new Error("That package is no longer available.");
   const components = await Service.find({ _id: { $in: item.serviceIds }, active: true }).lean();
   if (components.length !== item.serviceIds.length) throw new Error("This package has services that are no longer available.");
-  return buildPackageQuote(item as unknown as Parameters<typeof buildPackageQuote>[0], components as unknown as PricedService[], selections);
+  return buildPackageQuote(item, components as unknown as PricedService[]);
 }
 
-export async function loadCatalogueQuote(input: CatalogueRequest & { items?: unknown[] }) {
+async function loadSelectedExtras(selections: ExtraSelection[]) {
+  if (!Array.isArray(selections) || selections.length > 20) throw new Error("Choose valid extras.");
+  if (selections.some((selection) => !selection || typeof selection.extraId !== "string" || !mongoose.isValidObjectId(selection.extraId))) throw new Error("An extra selection is invalid.");
+  const normalizedSelections = selections.map((selection) => ({ ...selection, extraId: selection.extraId.toLowerCase() }));
+  const extras = normalizedSelections.length
+    ? await Extra.find({ _id: { $in: normalizedSelections.map((selection) => selection.extraId) }, active: true }).lean()
+    : [];
+  const catalogue: CatalogueExtra[] = extras.map((extra) => ({
+    _id: String(extra._id), key: extra.key, name: extra.name, unitPrice: extra.unitPrice, method: extra.method,
+  }));
+  if (catalogue.length !== normalizedSelections.length) throw new Error("That extra is no longer available.");
+  return calculateExtraLines(catalogue, normalizedSelections);
+}
+
+export async function loadCatalogueQuote(input: CatalogueRequest & { items?: unknown[]; extras?: ExtraSelection[] }) {
+  let requests: CatalogueRequest[];
   if (!input.items) {
-    const quote = await loadSingleCatalogueQuote(input);
-    return {
-      ...quote,
-      items: [{
-        id: quote.service.id,
-        kind: quote.service.isPackage ? "package" : "service",
-        name: quote.service.name,
-        price: quote.service.price,
-        priceConfirmed: quote.service.priceConfirmed,
-      }],
-    };
+    requests = [{ serviceId: input.serviceId, packageId: input.packageId }];
+  } else {
+    if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 8) throw new Error("Choose between one and eight services or packages.");
+    requests = input.items.map((raw) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A cart item is invalid.");
+      const item = raw as Record<string, unknown>;
+      const serviceId = typeof item.serviceId === "string" ? item.serviceId : "";
+      const packageId = typeof item.packageId === "string" ? item.packageId : "";
+      if (Boolean(serviceId) === Boolean(packageId) || item.extras !== undefined) throw new Error("A cart item is invalid.");
+      return { ...(serviceId ? { serviceId } : { packageId }) };
+    });
   }
-  if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 8) throw new Error("Choose between one and eight services or packages.");
-  const requests: CatalogueRequest[] = input.items.map((raw) => {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A cart item is invalid.");
-    const item = raw as Record<string, unknown>;
-    const serviceId = typeof item.serviceId === "string" ? item.serviceId : "";
-    const packageId = typeof item.packageId === "string" ? item.packageId : "";
-    const extras = item.extras === undefined ? [] : item.extras;
-    if (Boolean(serviceId) === Boolean(packageId) || !Array.isArray(extras) || extras.length > 20) throw new Error("A cart item is invalid.");
-    return { ...(serviceId ? { serviceId } : { packageId }), extras: extras as ExtraSelection[] };
-  });
-  const quotes = await Promise.all(requests.map(loadSingleCatalogueQuote));
-  const totalPrice = quotes.some((quote) => quote.totalPrice === null) ? null : quotes.reduce((sum, quote) => sum + (quote.totalPrice ?? 0), 0);
-  const names = quotes.map((quote) => quote.service.name);
+  const [quotes, extras] = await Promise.all([
+    Promise.all(requests.map(loadSingleCatalogueQuote)),
+    loadSelectedExtras(input.extras ?? []),
+  ]);
   const items = quotes.map((quote, index) => ({
     id: quote.service.id,
     kind: requests[index].packageId ? "package" : "service",
@@ -150,23 +141,20 @@ export async function loadCatalogueQuote(input: CatalogueRequest & { items?: unk
     price: quote.service.price,
     priceConfirmed: quote.service.priceConfirmed,
   }));
-  if (quotes.length === 1) return { ...quotes[0], items };
-  return {
-    service: {
-      id: quotes[0].service.id,
-      name: names.join(" + "),
-      description: "",
-      fullDescription: names.join(" + "),
-      image: quotes[0].service.image,
-      price: totalPrice ?? undefined,
-      priceConfirmed: totalPrice !== null,
-      category: "Booking selection",
-      components: quotes.flatMap((quote) => quote.service.components.length ? quote.service.components : [{ id: quote.service.id, name: quote.service.name, price: quote.service.price }]),
-      isPackage: false,
-    },
-    extras: quotes.flatMap((quote) => quote.extras),
-    totalPrice,
-    priceNeedsConfirmation: totalPrice === null,
-    items,
+  const baseTotal = quotes.some((quote) => quote.price === null) ? null : quotes.reduce((sum, quote) => sum + (quote.price ?? 0), 0);
+  const totalPrice = calculateCatalogueTotal(baseTotal, extras.map((line) => line.subtotal));
+  const names = quotes.map((quote) => quote.service.name);
+  const service = quotes.length === 1 ? quotes[0].service : {
+    id: quotes[0].service.id,
+    name: names.join(" + "),
+    description: "",
+    fullDescription: names.join(" + "),
+    image: quotes[0].service.image,
+    price: baseTotal ?? undefined,
+    priceConfirmed: baseTotal !== null,
+    category: "Booking selection",
+    components: quotes.flatMap((quote) => quote.service.components.length ? quote.service.components : [{ id: quote.service.id, name: quote.service.name, price: quote.service.price }]),
+    isPackage: false,
   };
+  return { service, extras, totalPrice, priceNeedsConfirmation: totalPrice === null, items };
 }

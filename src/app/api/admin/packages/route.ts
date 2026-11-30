@@ -65,7 +65,7 @@ export async function DELETE(request: Request) {
     await connectDb();
     const item = await ServicePackage.findById(id);
     if (!item) return Response.json({ error: "Package not found." }, { status: 404 });
-    if (await Booking.exists({ "service.id": item._id })) {
+    if (await Booking.exists({ $or: [{ "service.id": item._id }, { "items.id": item._id }] })) {
       item.active = false; item.archivedAt = new Date(); await item.save();
       return Response.json({ package: packageResponse(item.toObject()), archived: true });
     }

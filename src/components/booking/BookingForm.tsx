@@ -11,13 +11,13 @@ import { businessProfile, defaultCatalogueImage } from "@/lib/brand";
 import { todayInSalon } from "@/lib/timezone";
 import { addCartEntry, getCartSnapshot, getServerCartSnapshot, saveCart, subscribeCart, type CartEntry } from "@/lib/cart";
 
-type Extra = { key: string; name: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN"; componentName?: string };
-type CatalogueItem = { _id: string; name: string; description: string; fullDescription?: string; image: string; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; components?: { name: string }[]; extras?: Extra[] };
-type BookingResult = { reference: string; status: string; totalPrice: number | null; priceNeedsConfirmation: boolean; customerEmailSent: boolean; preferredDate: string; preferredTime: string; items: { name: string; price?: number; priceConfirmed: boolean }[]; extras: { name: string; quantity: number; unitPrice: number; subtotal: number }[] };
+type Extra = { _id: string; key: string; name: string; description?: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN" };
+type CatalogueItem = { _id: string; name: string; description: string; fullDescription?: string; image: string; category: string; price?: number; priceConfirmed: boolean; isPackage?: boolean; components?: { name: string }[] };
+type BookingResult = { reference: string; status: string; totalPrice: number | null; priceNeedsConfirmation: boolean; customerEmailSent: boolean; preferredDate: string; preferredTime: string; items: { name: string; price?: number; priceConfirmed: boolean }[]; extras: { name: string; method: string; quantity: number; unitPrice: number; subtotal: number }[] };
 type CartLine = { entry: CartEntry; item?: CatalogueItem };
 const input = "h-12 w-full rounded-xl border border-pale-blush bg-surface px-3.5 text-dark-text focus:border-brand-pink focus:outline-none focus:ring-2 focus:ring-brand-pink/20";
 const lineKey = (line: CartEntry) => `${line.kind}:${line.id}`;
-const methodLabel = (extra: Extra) => extra.method === "PER_NAIL" ? "per nail" : "per design";
+const methodLabel = (extra: Extra | BookingResult["extras"][number]) => extra.method === "PER_NAIL" ? "per nail" : "per design";
 
 function BookingImage({ item }: { item: CatalogueItem }) {
   const [src, setSrc] = useState(item.image || defaultCatalogueImage);
@@ -31,6 +31,8 @@ export default function BookingForm() {
   const queryPackage = query.get("package") ?? "";
   const [services, setServices] = useState<CatalogueItem[]>([]);
   const [packages, setPackages] = useState<CatalogueItem[]>([]);
+  const [extras, setExtras] = useState<Extra[]>([]);
+  const [extraQuantities, setExtraQuantities] = useState<Record<string, number>>({});
   const cart = useSyncExternalStore(subscribeCart, getCartSnapshot, getServerCartSnapshot);
   const [itemsLoaded, setItemsLoaded] = useState(false);
   const [serviceError, setServiceError] = useState("");
@@ -53,28 +55,31 @@ export default function BookingForm() {
     fetch("/api/services").then(async (response) => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Services are temporarily unavailable.");
-      setServices(data.services ?? []); setPackages(data.packages ?? []);
+      setServices(data.services ?? []); setPackages(data.packages ?? []); setExtras(data.extras ?? []);
     }).catch((error: Error) => setServiceError(error.message)).finally(() => setItemsLoaded(true));
   }, []);
 
   const lines = useMemo<CartLine[]>(() => cart.map((entry) => ({ entry, item: (entry.kind === "package" ? packages : services).find((item) => item._id === entry.id) })), [cart, packages, services]);
   const itemsForQuote = useMemo(() => lines.filter((line): line is CartLine & { item: CatalogueItem } => Boolean(line.item)).map(({ entry }) => ({
     ...(entry.kind === "package" ? { packageId: entry.id } : { serviceId: entry.id }),
-    extras: Object.entries(entry.extras).filter(([, quantity]) => quantity > 0).map(([key, quantity]) => ({ key, quantity })),
   })), [lines]);
-  const quoteQuery = JSON.stringify(itemsForQuote);
+  const selectedExtras = useMemo(() => Object.entries(extraQuantities).filter(([, quantity]) => quantity > 0).map(([extraId, quantity]) => ({ extraId, quantity })), [extraQuantities]);
+  const quoteQuery = JSON.stringify({ items: itemsForQuote, extras: selectedExtras });
   const itemsReady = lines.length > 0 && itemsForQuote.length === lines.length;
   const allPricesSet = lines.length > 0 && lines.every((line) => line.item?.priceConfirmed && typeof line.item.price === "number");
-  const extrasTotal = lines.reduce((sum, line) => sum + (line.item?.extras ?? []).reduce((itemSum, extra) => itemSum + extra.unitPrice * (line.entry.extras[extra.key] || 0), 0), 0);
+  const extrasTotal = extras.reduce((sum, extra) => sum + extra.unitPrice * (extraQuantities[extra._id] || 0), 0);
   const total = allPricesSet ? lines.reduce((sum, line) => sum + Number(line.item?.price), 0) + extrasTotal : null;
 
   function updateCart(next: CartEntry[]) { saveCart(next); setSuccess(null); setTimes([]); setTime(""); setAvailabilityLoading(Boolean(date && next.length)); setAvailabilityMessage(date && next.length ? "Checking available times…" : "Choose a date to see available times."); }
-  function updateExtra(entry: CartEntry, key: string, raw: string, extra: Extra) {
+  function updateExtra(extra: Extra, raw: string) {
     const quantity = raw === "" ? 0 : Number(raw);
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > 10) { toast.error("Enter a quantity from 0 to 10."); return; }
-    const next = cart.map((line) => lineKey(line) === lineKey(entry) ? { ...line, extras: { ...line.extras, [key]: quantity } } : line);
-    updateCart(next);
-    if (quantity) toast.success(`${extra.name} updated.`);
+    setExtraQuantities((current) => {
+      const next = { ...current };
+      if (quantity === 0) delete next[extra._id];
+      else next[extra._id] = quantity;
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -82,7 +87,8 @@ export default function BookingForm() {
     const controller = new AbortController();
     let timedOut = false;
     const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 15000);
-    const params = new URLSearchParams({ date, items: quoteQuery });
+    const selection = JSON.parse(quoteQuery) as { items: typeof itemsForQuote; extras: typeof selectedExtras };
+    const params = new URLSearchParams({ date, items: JSON.stringify(selection.items), extras: JSON.stringify(selection.extras) });
     fetch("/api/availability?" + params.toString(), { signal: controller.signal }).then(async (response) => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Availability could not be loaded.");
@@ -115,6 +121,7 @@ export default function BookingForm() {
     if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
     const body = {
       items: itemsForQuote,
+      extras: selectedExtras,
       name: form.get("name"),
       phone: form.get("phone"),
       email: form.get("email"),
@@ -128,7 +135,7 @@ export default function BookingForm() {
       if (!response.ok) throw new Error(result.error || "Booking could not be submitted.");
       setSuccess({ reference: result.reference, status: result.status, totalPrice: result.totalPrice, priceNeedsConfirmation: result.priceNeedsConfirmation, customerEmailSent: result.customerEmailSent === true, preferredDate: date, preferredTime: time, items: result.items ?? [], extras: result.extras ?? [] });
       toast.success("Your booking request has been submitted successfully!");
-      saveCart([]); setDate(""); setTime(""); setTimes([]); setAvailabilityMessage("Choose a date to see available times."); setAvailabilityLoading(false);
+      saveCart([]); setExtraQuantities({}); setDate(""); setTime(""); setTimes([]); setAvailabilityMessage("Choose a date to see available times."); setAvailabilityLoading(false);
       formElement.reset(); idempotencyKey.current = crypto.randomUUID();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Booking could not be submitted.";
@@ -144,7 +151,7 @@ export default function BookingForm() {
       <div className="flex justify-between gap-4 py-3"><dt>Reference</dt><dd className="font-semibold">{success.reference}</dd></div>
       <div className="flex justify-between gap-4 py-3"><dt>Requested appointment</dt><dd>{success.preferredDate} at {success.preferredTime}</dd></div>
       <div className="border-y border-soft-border py-3"><dt className="mb-2">Selected services</dt><dd className="space-y-1">{success.items.map((item, index) => <p key={item.name + index} className="flex justify-between gap-4"><span>{item.name}</span><span>{item.priceConfirmed && typeof item.price === "number" ? `R${item.price}` : "Price to be confirmed"}</span></p>)}</dd></div>
-      {success.extras.length > 0 && <div className="border-b border-soft-border py-3"><dt className="mb-2">Extras</dt><dd className="space-y-1">{success.extras.map((extra, index) => <p key={extra.name + index} className="flex justify-between gap-4"><span>{extra.name} × {extra.quantity}</span><span>R{extra.subtotal}</span></p>)}</dd></div>}
+      {success.extras.length > 0 && <div className="border-b border-soft-border py-3"><dt className="mb-2">Extras</dt><dd className="space-y-1">{success.extras.map((extra, index) => <p key={extra.name + index} className="flex justify-between gap-4"><span>{extra.name} · {extra.quantity} {methodLabel(extra).replace("per ", "")} × R{extra.unitPrice}</span><span>R{extra.subtotal}</span></p>)}</dd></div>}
       <div className="flex justify-between gap-4 py-3"><dt>Status</dt><dd>{success.status}</dd></div>
       <div className="flex justify-between gap-4 py-3"><dt>Total</dt><dd>{success.priceNeedsConfirmation || success.totalPrice == null ? "Price to be confirmed with you" : `R${success.totalPrice}`}</dd></div>
     </dl><Link href="/services" className={cn(buttonStyles(), "mt-6 inline-flex")}>Browse services</Link>
@@ -170,12 +177,24 @@ export default function BookingForm() {
             <div className="min-w-0"><div className="flex items-start justify-between gap-3"><div><h3 className="font-display text-2xl font-semibold text-deep-berry">{item?.name ?? "This service is no longer available"}</h3><p className="mt-1 text-xs text-dark-text/70">{entry.kind === "package" ? "Combination package" : item?.category}</p></div><button type="button" onClick={() => { updateCart(cart.filter((line) => lineKey(line) !== lineKey(entry))); toast.info("Item removed from your booking."); }} className="min-h-9 px-2 text-xs font-semibold text-deep-berry underline underline-offset-4">Remove</button></div>
               {item?.description && <p className="mt-2 text-sm leading-6 text-dark-text/70">{item.description}</p>}{item?.components?.length ? <p className="mt-2 text-xs text-dark-text/70">Includes {item.components.map((component) => component.name).join(" + ")}</p> : null}
               <p className="mt-3 text-sm font-semibold">{item?.priceConfirmed && item.price != null ? `R${item.price}` : "Price to be confirmed"}</p>
-              {item?.extras?.length ? <div className="mt-4 border-t border-soft-border pt-3"><h4 className="text-sm font-semibold">Optional extras</h4><div className="mt-2 divide-y divide-soft-border">{item.extras.map((extra) => {
-                const quantity = entry.extras[extra.key] || 0;
-                return <div key={extra.key} className="grid grid-cols-[minmax(0,1fr)_86px_auto] items-center gap-3 py-2"><label htmlFor={`${lineKey(entry)}-${extra.key}`} className="text-xs">{extra.name}{extra.componentName && <span className="block text-[11px] text-dark-text/70">For {extra.componentName}</span>}<span className="mt-1 block text-[11px] text-dark-text/70">R{extra.unitPrice} {methodLabel(extra)}</span></label><input id={`${lineKey(entry)}-${extra.key}`} type="number" inputMode="numeric" min={0} max={10} step={1} value={quantity || ""} placeholder="0" aria-label={`${extra.name} quantity`} onChange={(event) => updateExtra(entry, extra.key, event.target.value, extra)} className="h-10 w-full rounded-lg border border-soft-border bg-surface px-2 text-sm"/><span className="text-xs font-semibold">{quantity ? `R${quantity * extra.unitPrice}` : "-"}</span></div>;
-              })}</div><p className="mt-2 text-[11px] text-dark-text/70">For Nail Art and Chrome, enter nails. For 3D and Marble, enter designs.</p></div> : null}
             </div>
           </article>)}
+        </div>}
+      </section>
+
+      <section aria-labelledby="optional-extras-heading" className="rounded-3xl border border-pale-blush bg-surface p-5 shadow-sm sm:p-6 md:p-7">
+        <p className="mb-2 text-xs font-semibold text-deep-berry">Step 1 · Optional add-ons</p>
+        <h2 id="optional-extras-heading" className="font-display text-4xl font-semibold text-deep-berry">Optional Extras</h2>
+        <p className="mb-4 mt-2 text-sm text-dark-text/70">Choose extras independently of your selected services and packages.</p>
+        {!extras.length ? <p className="rounded-xl bg-soft-pink p-4 text-sm text-dark-text/70">There are no extras available right now.</p> : <div className="divide-y divide-soft-border">
+          {extras.map((extra) => {
+            const quantity = extraQuantities[extra._id] || 0;
+            return <div key={extra._id} className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_110px_auto] sm:items-center">
+              <label htmlFor={`extra-${extra._id}`} className="text-sm font-semibold text-deep-berry">{extra.name}<span className="mt-1 block text-xs font-normal text-dark-text/70">R{extra.unitPrice} {methodLabel(extra)}{extra.description ? ` · ${extra.description}` : ""}</span></label>
+              <input id={`extra-${extra._id}`} type="number" inputMode="numeric" min={0} max={10} step={1} value={quantity || ""} placeholder="0" aria-label={`${extra.name} quantity`} onChange={(event) => updateExtra(extra, event.target.value)} className="h-11 w-full rounded-lg border border-soft-border bg-surface px-3 text-sm"/>
+              <p className="text-sm font-semibold text-deep-berry sm:min-w-24 sm:text-right">{quantity ? `R${quantity * extra.unitPrice}` : "R0"}</p>
+            </div>;
+          })}
         </div>}
       </section>
 
@@ -195,7 +214,7 @@ export default function BookingForm() {
 
     <aside className="rounded-3xl border border-brand-pink/20 bg-pale-blush p-5 shadow-sm sm:p-6 lg:sticky lg:top-24"><p className="mb-2 text-xs font-semibold text-deep-berry">Your booking</p><h2 className="font-display text-3xl font-semibold text-deep-berry">Request summary</h2>
       {lines.map(({ entry, item }) => <div key={lineKey(entry)} className="flex justify-between gap-3 border-b border-brand-pink/15 py-3 text-sm"><span>{item?.name ?? "Unavailable item"}</span><b className="text-right text-deep-berry">{item?.priceConfirmed && item.price != null ? `R${item.price}` : "To be confirmed"}</b></div>)}
-      {lines.flatMap(({ entry, item }) => (item?.extras ?? []).filter((extra) => entry.extras[extra.key] > 0).map((extra) => <div key={`${lineKey(entry)}:${extra.key}`} className="flex justify-between gap-3 border-b border-brand-pink/15 py-2 text-xs"><span>{extra.name} · {entry.extras[extra.key]} {methodLabel(extra).replace("per ", "")}</span><b>R{extra.unitPrice * entry.extras[extra.key]}</b></div>))}
+      {extras.filter((extra) => extraQuantities[extra._id] > 0).map((extra) => <div key={extra._id} className="flex justify-between gap-3 border-b border-brand-pink/15 py-2 text-xs"><span>{extra.name} · {extraQuantities[extra._id]} {methodLabel(extra).replace("per ", "")}</span><b>R{extra.unitPrice * extraQuantities[extra._id]}</b></div>)}
       <div className="flex justify-between gap-3 border-b border-soft-border py-3 text-sm"><span>Booking total</span><b>{total == null ? "Price to be confirmed" : `R${total}`}</b></div>
       <div className="flex justify-between gap-3 border-b border-soft-border py-3 text-sm"><span>Requested time</span><b className="text-right">{date && time ? `${date} · ${time}` : "Choose a date and time"}</b></div>
       <button type="submit" disabled={busy || !cart.length || !itemsReady || !date || !time || !times.includes(time)} className={cn(buttonStyles(), "mt-5 w-full disabled:opacity-50")}>{busy ? "Sending request…" : "Submit booking request"}</button>

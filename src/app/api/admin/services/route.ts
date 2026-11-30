@@ -12,19 +12,15 @@ function serviceResponse(service: Record<string, unknown>) {
   if (!clean.image || clean.image === "/images/hero.jpg") clean.image = defaultCatalogueImage;
   delete clean.durationMinutes;
   delete clean.durationConfirmed;
-  return { ...clean, extras: Array.isArray(clean.extras) ? clean.extras.map((extra) => {
-    if (!extra || typeof extra !== "object") return extra;
-    const item = { ...(extra as Record<string, unknown>) };
-    delete item.durationMinutes;
-    return item;
-  }) : clean.extras };
+  delete clean.extras;
+  return clean;
 }
 
 export async function GET() {
   if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
   try {
     await connectDb();
-    const services = await Service.find().select("name description fullDescription image imagePublicId priceLabel price priceConfirmed minimumPrice maximumPrice extras classification category displayOrder active archivedAt createdAt updatedAt").sort({ name: 1 }).lean();
+    const services = await Service.find().select("name description fullDescription image imagePublicId priceLabel price priceConfirmed minimumPrice maximumPrice classification category displayOrder active archivedAt createdAt updatedAt").sort({ name: 1 }).lean();
     return Response.json({ services: services.map((service) => serviceResponse({ ...service, classification: service.classification || classifyService(service.category, service.name) })) });
   }
   catch { return Response.json({ error: "Could not load services." }, { status: 503 }); }
@@ -70,7 +66,7 @@ export async function DELETE(request: Request) {
     await connectDb();
     const service = await Service.findById(id);
     if (!service) return Response.json({ error: "Service not found." }, { status: 404 });
-    const hasHistory = Boolean(await Booking.exists({ "service.id": service._id }) || await ServicePackage.exists({ serviceIds: service._id }));
+    const hasHistory = Boolean(await Booking.exists({ $or: [{ "service.id": service._id }, { "items.id": service._id }] }) || await ServicePackage.exists({ serviceIds: service._id }));
     if (serviceRemovalAction(hasHistory) === "archive") {
       service.active = false; service.archivedAt = new Date(); await service.save();
       return Response.json({ service, archived: true });

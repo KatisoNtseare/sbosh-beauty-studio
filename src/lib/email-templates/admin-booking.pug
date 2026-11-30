@@ -36,8 +36,16 @@ html(lang="en")
                     td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Phone
                     td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;")= customerPhone
                   tr
-                    td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Service
-                    td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;font-weight:bold;")= serviceName
+                    td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Services and packages
+                    td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;font-weight:bold;")
+                      each item in items
+                        p(style="margin:0 0 5px;")= item
+                  if extras.length
+                    tr
+                      td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Extras
+                      td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;")
+                        each extra in extras
+                          p(style="margin:0 0 5px;")= extra
                   tr
                     td(style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:13px;") Requested time
                     td(align="right" style="padding:13px 0;border-top:1px solid #dec8cf;color:#78243f;font-size:14px;")= timeLabel

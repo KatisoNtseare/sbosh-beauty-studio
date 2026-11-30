@@ -29,7 +29,7 @@ const serviceSnapshotSchema = new Schema({
   components: [{ id: Schema.Types.ObjectId, name: String, price: Number, durationMinutes: Number }],
 }, { _id: false });
 
-const extraLineSchema = new Schema({ key: String, name: String, method: { type: String, enum: ["PER_NAIL", "PER_DESIGN"] }, unitPrice: Number, quantity: Number, subtotal: Number, durationMinutes: Number, componentId: String, componentName: String }, { _id: false });
+const extraLineSchema = new Schema({ extraId: Schema.Types.ObjectId, key: String, name: String, method: { type: String, enum: ["PER_NAIL", "PER_DESIGN"] }, unitPrice: Number, quantity: Number, subtotal: Number, durationMinutes: Number, componentId: String, componentName: String }, { _id: false });
 const bookingItemSnapshotSchema = new Schema({ id: Schema.Types.ObjectId, kind: { type: String, enum: ["service", "package"] }, name: String, price: Number, priceConfirmed: Boolean, durationMinutes: Number }, { _id: false });
 
 const bookingSchema = new Schema({

@@ -2,17 +2,19 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "react-toastify";
 import { FaWhatsapp } from "react-icons/fa";
 import { FiBell, FiCalendar, FiChevronLeft, FiChevronRight, FiClock, FiExternalLink, FiGrid, FiImage, FiInbox, FiList, FiLogOut, FiMenu, FiPackage, FiPlusCircle, FiSettings, FiTrash2, FiUpload, FiX } from "react-icons/fi";
 import type { IconType } from "react-icons";
 import { businessProfile, defaultCatalogueImage } from "@/lib/brand";
 import { calculateBookingStats } from "@/lib/admin-stats";
+import AdminModal from "@/components/admin/AdminModal";
 
 type Booking = {
   _id: string; reference: string; customer: { name: string; phone?: string; email?: string };
   service: { name: string; description?: string; fullDescription?: string; image?: string; price?: number; priceConfirmed?: boolean; priceLabel?: string; minimumPrice?: number; maximumPrice?: number; isPackage?: boolean; components?: { name: string; price?: number }[]; category?: string };
+  items?: { name: string; kind: string; price?: number; priceConfirmed?: boolean }[];
   extras?: { name: string; unitPrice: number; quantity: number; subtotal: number; method: string; componentName?: string }[]; totalPrice?: number; priceNeedsConfirmation?: boolean;
   description: string; preferredDate: string; preferredTime: string; confirmedDate?: string; confirmedStart?: string; confirmedEnd?: string;
   status: string; rejectionReason?: string; createdAt: string; history: { status: string; at: string; by: string; note?: string }[];
@@ -22,20 +24,21 @@ type Period = { open: string; close: string };
 type Day = { weekday: number; enabled: boolean; periods: Period[] };
 type TimeBlock = { start: string; end: string };
 type BlockedPeriod = TimeBlock & { date: string };
-type AdminExtra = { key: string; name: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN" };
-type AdminService = { _id: string; name: string; description: string; fullDescription: string; image: string; imagePublicId: string; priceLabel: string; price?: number; priceConfirmed: boolean; extras: AdminExtra[]; minimumPrice?: number; maximumPrice?: number; classification: "LASHES" | "NAILS" | "TOES" | "GENERAL"; category: string; displayOrder: number; active: boolean };
+type AdminExtra = { _id: string; key: string; name: string; description: string; unitPrice: number; method: "PER_NAIL" | "PER_DESIGN"; displayOrder: number; active: boolean };
+type AdminService = { _id: string; name: string; description: string; fullDescription: string; image: string; imagePublicId: string; priceLabel: string; price?: number; priceConfirmed: boolean; minimumPrice?: number; maximumPrice?: number; classification: "LASHES" | "NAILS" | "TOES" | "GENERAL"; category: string; displayOrder: number; active: boolean };
 type AdminPackage = { _id: string; name: string; description: string; serviceIds: string[]; displayOrder: number; active: boolean };
 
 const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const input = "min-h-11 w-full rounded-xl border border-pale-blush bg-surface px-3 text-sm text-dark-text focus:border-brand-pink focus:outline-none focus:ring-2 focus:ring-brand-pink/15 disabled:opacity-50";
-type Section = "overview" | "bookings" | "calendar" | "services-list" | "services-add" | "packages" | "availability" | "gallery" | "site-settings";
+type Section = "overview" | "bookings" | "calendar" | "services-list" | "services-add" | "packages" | "extras" | "availability" | "gallery" | "site-settings";
 const card = "rounded-3xl border border-soft-border bg-surface p-5 shadow-sm md:p-7";
 const sidebarStorageKey = "sbosh-admin-sidebar-expanded";
 const primaryBtn = "min-h-11 rounded-xl bg-strong-pink px-5 text-sm font-semibold text-charcoal transition-colors hover:bg-deep-berry disabled:opacity-50";
 const secondaryBtn = "min-h-11 rounded-xl border border-soft-border bg-surface px-4 text-sm font-medium text-deep-berry transition-colors hover:bg-pale-blush";
 const blankPeriod = (): Period => ({ open: "09:00", close: "17:30" });
 const blankWeekly = (): Day[] => dayNames.map((_, weekday) => ({ weekday, enabled: true, periods: [blankPeriod()] }));
-const blankService = (): Omit<AdminService, "_id"> => ({ name: "", description: "", fullDescription: "", image: defaultCatalogueImage, imagePublicId: "", priceLabel: "", category: "Acrylic Nail Sets", classification: "NAILS", priceConfirmed: false, extras: [], displayOrder: 0, active: true });
+const blankService = (): Omit<AdminService, "_id"> => ({ name: "", description: "", fullDescription: "", image: defaultCatalogueImage, imagePublicId: "", priceLabel: "", category: "Acrylic Nail Sets", classification: "NAILS", priceConfirmed: false, displayOrder: 0, active: true });
+const blankExtra = (): Omit<AdminExtra, "_id"> => ({ key: "", name: "", description: "", unitPrice: 1, method: "PER_NAIL", displayOrder: 0, active: true });
 const sidebarChangeEvent = "sbosh-admin-sidebar-change";
 
 function subscribeSidebar(listener: () => void) {
@@ -65,8 +68,8 @@ export default function AdminPanel() {
   const [menuOpen, setMenuOpen] = useState(false);
   const sidebarExpanded = useSyncExternalStore(subscribeSidebar, getSidebarExpanded, getSidebarExpandedServerSnapshot);
   const [greeting, setGreeting] = useState("Welcome back"); const [today, setToday] = useState("");
-  const notifySuccess = useCallback((message: string) => { setNotice(message); toast.success(message); }, []);
-  const notifyError = useCallback((message: string) => { setError(message); toast.error(message); }, []);
+  const notifySuccess = useCallback((message: string) => { setError(""); setNotice(message); if (message) toast.success(message); }, []);
+  const notifyError = useCallback((message: string) => { setNotice(""); setError(message); if (message) toast.error(message); }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -147,11 +150,11 @@ export default function AdminPanel() {
   const navGroups: { label?: string; items: { id: Section; label: string; Icon: IconType; badge?: number }[] }[] = [
     { items: [{ id: "overview", label: "Overview", Icon: FiGrid }] },
     { label: "Bookings", items: [{ id: "bookings", label: "Booking requests", Icon: FiInbox, badge: stats.pending }, { id: "calendar", label: "Calendar", Icon: FiCalendar }] },
-    { label: "Services", items: [{ id: "services-list", label: "All services", Icon: FiList }, { id: "services-add", label: "Add service", Icon: FiPlusCircle }, { id: "packages", label: "Packages", Icon: FiPackage }] },
+    { label: "Services", items: [{ id: "services-list", label: "All services", Icon: FiList }, { id: "services-add", label: "Add service", Icon: FiPlusCircle }, { id: "packages", label: "Packages", Icon: FiPackage }, { id: "extras", label: "Extras", Icon: FiPlusCircle }] },
     { label: "Studio", items: [{ id: "availability", label: "Opening hours", Icon: FiClock }, { id: "gallery", label: "Gallery photos", Icon: FiImage }, { id: "site-settings", label: "Site settings", Icon: FiSettings }] },
   ];
-  const titles: Record<Section, string> = { overview: "Overview", bookings: "Booking requests", calendar: "Calendar", "services-list": "All services", "services-add": "Add a service", packages: "Packages", availability: "Opening hours", gallery: "Gallery photos", "site-settings": "Site settings" };
-  const blurbs: Record<Section, string> = { overview: "Here is how the studio is doing today.", bookings: "Approve, reschedule or reject requests.", calendar: "See appointments day by day.", "services-list": "Everything customers can book. Click Edit to change a service.", "services-add": "Create a new service for customers.", packages: "Bundle services into one booking.", availability: "Set opening hours, closed days and breaks.", gallery: "Manage photos shown to customers.", "site-settings": "Keep your studio contact details up to date." };
+  const titles: Record<Section, string> = { overview: "Overview", bookings: "Booking requests", calendar: "Calendar", "services-list": "All services", "services-add": "Add a service", packages: "Packages", extras: "Optional extras", availability: "Opening hours", gallery: "Gallery photos", "site-settings": "Site settings" };
+  const blurbs: Record<Section, string> = { overview: "Here is how the studio is doing today.", bookings: "Approve, reschedule or reject requests.", calendar: "See appointments day by day.", "services-list": "Everything customers can book. Click Edit to change a service.", "services-add": "Create a new service for customers.", packages: "Bundle services into one booking.", extras: "Manage independently priced booking extras.", availability: "Set opening hours, closed days and breaks.", gallery: "Manage photos shown to customers.", "site-settings": "Keep your studio contact details up to date." };
   const quick: { title: string; text: string; Icon: IconType; onClick: () => void }[] = [
     { title: "Review requests", text: stats.pending ? `${stats.pending} waiting for your answer` : "Nothing waiting right now", Icon: FiInbox, onClick: () => goBookings("PENDING") },
     { title: "Add a service", text: "Create a new service customers can book", Icon: FiPlusCircle, onClick: () => go("services-add") },
@@ -223,7 +226,7 @@ export default function AdminPanel() {
       {section === "calendar" && <BookingCalendar date={calendarDate} onDate={setCalendarDate}/>}
       {section === "gallery" && <GalleryManager onMessage={notifySuccess} onError={notifyError}/>}
       {section === "site-settings" && <SiteSettingsEditor onMessage={notifySuccess} onError={notifyError}/>}
-      {(section === "availability" || section === "services-list" || section === "services-add" || section === "packages") && <AvailabilityAndServices view={section} onNavigate={go} onMessage={notifySuccess} onError={notifyError}/>}
+      {(section === "availability" || section === "services-list" || section === "services-add" || section === "packages" || section === "extras") && <AvailabilityAndServices view={section} onNavigate={go} onMessage={notifySuccess} onError={notifyError}/>}
       </main>
     </div>
   </div>;
@@ -348,7 +351,7 @@ function BookingRow({ booking, onAction }: { booking: Booking; onAction: (payloa
     <summary className="grid cursor-pointer gap-2 bg-surface p-4 text-sm transition-colors hover:bg-soft-pink md:grid-cols-[1fr_1fr_1fr_1fr_auto] md:items-center"><b className="text-deep-berry">{booking.reference}</b><span>{booking.customer.name}</span><span>{booking.service.name}</span><span>{booking.confirmedDate ? dateTime(booking.confirmedDate, booking.confirmedStart || "") : dateTime(booking.preferredDate, booking.preferredTime)}</span><span className={`w-fit rounded-full border px-2.5 py-1 text-[10px] font-semibold ${statusColor}`}>{booking.status}</span></summary>
     <div className="border-t border-soft-border p-5 text-sm"><div className="grid gap-6 md:grid-cols-2">
       <section><h2 className="mb-2 font-semibold">Customer</h2><p>{booking.customer.name}</p>{booking.customer.email && <p><a className="underline" href={"mailto:" + booking.customer.email}>{booking.customer.email}</a></p>}{booking.customer.phone && <p><a className="underline" href={"tel:" + booking.customer.phone}>{booking.customer.phone}</a></p>}{whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 bg-[#246b46] px-4 py-2.5 text-sm font-semibold text-silver transition-colors hover:bg-[#1b5537] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success"><FaWhatsapp aria-hidden="true" size={18}/>Text them on WhatsApp</a>}<h3 className="mb-2 mt-5 font-semibold">Additional notes</h3><p className="whitespace-pre-wrap leading-6">{booking.description || "No additional notes."}</p></section>
-      <section><h2 className="mb-2 font-semibold">Service details at request time</h2><p>{booking.service.name} · {booking.service.category || "Nail care"}</p>{booking.service.components?.map((component, index) => <p key={component.name + index} className="mt-1 text-xs text-dark-text/70">Includes {component.name}{typeof component.price === "number" ? ` · R${component.price}` : " · price to confirm"}</p>)}<p className="mt-2 font-medium">{booking.priceNeedsConfirmation ? "Price needs confirmation with customer" : typeof booking.totalPrice === "number" ? `Total · R${booking.totalPrice}` : booking.service.priceLabel || (booking.service.priceConfirmed && typeof booking.service.price === "number" ? `R${booking.service.price}` : "Price not set")}</p>{booking.extras?.map((extra, index) => <p key={extra.name + index} className="mt-1 text-xs text-dark-text/70">{extra.name}{extra.componentName ? ` · ${extra.componentName}` : ""} · {extra.quantity} × R{extra.unitPrice} = R{extra.subtotal}</p>)}{booking.service.description && <p className="mt-2">{booking.service.description}</p>}{booking.service.fullDescription && <p className="mt-2 whitespace-pre-wrap">{booking.service.fullDescription}</p>}<h3 className="mb-2 mt-5 font-semibold">Appointment and history</h3><p>Requested: {dateTime(booking.preferredDate, booking.preferredTime)}</p>{booking.confirmedDate && <p>Approved: {dateTime(booking.confirmedDate, booking.confirmedStart || "")}–{booking.confirmedEnd}</p>}{booking.rejectionReason && <p className="mt-2">Reason: {booking.rejectionReason}</p>}<ul className="mt-3 space-y-1 text-xs text-dark-text/70">{booking.history?.map((item, index) => <li key={item.status + "-" + index}>{item.status} · {new Date(item.at).toLocaleString("en-ZA", { timeZone: businessProfile.timezone })} · {item.by}{item.note ? " · " + item.note : ""}</li>)}</ul></section>
+      <section><h2 className="mb-2 font-semibold">Service details at request time</h2><p>{booking.service.category || "Nail care"}</p>{(booking.items?.length ? booking.items : [{ name: booking.service.name, kind: "service", price: booking.service.price, priceConfirmed: booking.service.priceConfirmed }]).map((item, index) => <p key={item.name + index} className="mt-1 text-xs text-dark-text/85">{item.name}{item.priceConfirmed && typeof item.price === "number" ? ` · R${item.price}` : " · price to confirm"}</p>)}{booking.service.components?.map((component, index) => <p key={component.name + index} className="mt-1 text-xs text-dark-text/70">Includes {component.name}{typeof component.price === "number" ? ` · R${component.price}` : " · price to confirm"}</p>)}<p className="mt-2 font-medium">{booking.priceNeedsConfirmation ? "Price needs confirmation with customer" : typeof booking.totalPrice === "number" ? `Total · R${booking.totalPrice}` : booking.service.priceLabel || (booking.service.priceConfirmed && typeof booking.service.price === "number" ? `R${booking.service.price}` : "Price not set")}</p>{booking.extras?.map((extra, index) => <p key={extra.name + index} className="mt-1 text-xs text-dark-text/70">{extra.name}{extra.componentName ? ` · ${extra.componentName}` : ""} · {extra.quantity} {extra.method === "PER_NAIL" ? "nails" : "designs"} × R{extra.unitPrice} = R{extra.subtotal}</p>)}{booking.service.description && <p className="mt-2">{booking.service.description}</p>}{booking.service.fullDescription && <p className="mt-2 whitespace-pre-wrap">{booking.service.fullDescription}</p>}<h3 className="mb-2 mt-5 font-semibold">Appointment and history</h3><p>Requested: {dateTime(booking.preferredDate, booking.preferredTime)}</p>{booking.confirmedDate && <p>Approved: {dateTime(booking.confirmedDate, booking.confirmedStart || "")}–{booking.confirmedEnd}</p>}{booking.rejectionReason && <p className="mt-2">Reason: {booking.rejectionReason}</p>}<ul className="mt-3 space-y-1 text-xs text-dark-text/70">{booking.history?.map((item, index) => <li key={item.status + "-" + index}>{item.status} · {new Date(item.at).toLocaleString("en-ZA", { timeZone: businessProfile.timezone })} · {item.by}{item.note ? " · " + item.note : ""}</li>)}</ul></section>
     </div>
     {booking.notifications?.length ? <section className="mt-5 border-t border-soft-border pt-4"><h3 className="font-semibold">Email history</h3><ul className="mt-2 space-y-2 text-xs">{booking.notifications.map((notice) => <li key={notice._id} className="flex flex-wrap items-center gap-x-3 gap-y-1"><span>{notice.type.replaceAll("_", " ")} · {notice.status} · {notice.recipient || "No recipient"} · {notice.attemptCount} attempt(s)</span>{notice.lastFailure && <span className="text-error">{notice.lastFailure}</span>}{notice.status === "FAILED" && <button onClick={() => onAction({ action: "retry-email", notificationId: notice._id })} className="underline">Retry email</button>}</li>)}</ul></section> : null}
     {booking.status === "PENDING" && <div className="mt-5 flex flex-col gap-3 border-t border-soft-border pt-4"><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs">Approved date<input type="date" value={confirmedDate} onChange={(event) => setConfirmedDate(event.target.value)} className={input + " mt-1"}/></label><label className="text-xs">Approved start time<input type="time" value={confirmedTime} onChange={(event) => setConfirmedTime(event.target.value)} className={input + " mt-1"}/></label></div>{booking.priceNeedsConfirmation && <div className="grid gap-3 border-l-2 border-error bg-soft-pink/50 p-4 sm:grid-cols-[1fr_auto] sm:items-end"><label className="text-xs">Agreed total price (R)<input type="number" min={1} step={1} value={confirmedPrice} onChange={(event) => setConfirmedPrice(event.target.value)} className={input + " mt-1"}/></label><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={priceConfirmedWithCustomer} onChange={(event) => setPriceConfirmedWithCustomer(event.target.checked)}/> I confirmed this price with the customer</label></div>}<div className="flex flex-wrap gap-2"><button onClick={() => onAction({ action: "approve", date: confirmedDate, time: confirmedTime, ...(booking.priceNeedsConfirmation ? { confirmedPrice, priceConfirmedWithCustomer } : {}) })} className="bg-strong-pink px-4 py-2 text-charcoal">Approve at selected time</button><input aria-label="Optional rejection reason" placeholder="Optional rejection reason" value={reason} onChange={(event) => setReason(event.target.value)} className={input + " max-w-xs"}/><button onClick={() => onAction({ action: "reject", reason })} className="border border-soft-border px-4 py-2">Reject request</button><button onClick={() => onAction({ action: "cancel" })} className="border border-soft-border px-4 py-2">Cancel request</button></div></div>}
@@ -472,44 +475,169 @@ function PeriodEditor({ heading, periods, onChange }: { heading: string; periods
   return <div className="mt-5 border-t border-soft-border pt-5"><h3 className="font-semibold">{heading}</h3><div className="mt-3 space-y-2">{periods.map((period, index) => <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2"><label className="text-xs">Starts<input type="time" value={period.start} onChange={(event) => onChange(periods.map((item, i) => i === index ? { ...item, start: event.target.value } : item))} className={`${input} mt-1`}/></label><label className="text-xs">Ends<input type="time" value={period.end} onChange={(event) => onChange(periods.map((item, i) => i === index ? { ...item, end: event.target.value } : item))} className={`${input} mt-1`}/></label><button type="button" onClick={() => onChange(periods.filter((_, i) => i !== index))} className="mt-5 px-2 text-xs underline">Remove</button></div>)}</div><button type="button" onClick={() => onChange([...periods, { start: "13:00", end: "14:00" }])} className="mt-2 text-xs font-semibold text-deep-berry underline">Add {heading.toLowerCase()}</button></div>;
 }
 
-function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMessage, onError }: { view: Section; services: AdminService[]; loaded: boolean; setServices: (services: AdminService[]) => void; onNavigate: (section: Section) => void; onMessage: (message: string) => void; onError: (message: string) => void }) {
-  const [draft, setDraft] = useState(blankService()); const [creating, setCreating] = useState(false); const [uploadingId, setUploadingId] = useState(""); const [search, setSearch] = useState("");
+function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMessage, onError }: { view: Section; services: AdminService[]; loaded: boolean; setServices: React.Dispatch<React.SetStateAction<AdminService[]>>; onNavigate: (section: Section) => void; onMessage: (message: string) => void; onError: (message: string) => void }) {
+  const [draft, setDraft] = useState(blankService());
+  const [createImage, setCreateImage] = useState<File | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [editingService, setEditingService] = useState<AdminService | null>(null);
+  const [serviceDraft, setServiceDraft] = useState<AdminService | null>(null);
+  const [editImage, setEditImage] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [deletingService, setDeletingService] = useState<AdminService | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [search, setSearch] = useState("");
+  const createLock = useRef(false);
+  const serviceLock = useRef(false);
+  const imageLock = useRef(false);
+
+  async function uploadImage(serviceId: string, file: File) {
+    const form = new FormData();
+    form.set("file", file);
+    return responseData(await fetch(`/api/admin/services/${serviceId}/image`, { method: "POST", body: form }));
+  }
+
   async function createService(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setCreating(true); onError("");
-    try { const data = await responseData(await fetch("/api/admin/services", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) })); setServices([...services, data.service].sort((a, b) => a.displayOrder - b.displayOrder)); setDraft(blankService()); onMessage("Service created."); onNavigate("services-list"); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Service could not be created."); }
-    finally { setCreating(false); }
-  }
-  async function saveService(service: AdminService) {
+    event.preventDefault();
+    if (createLock.current) return;
+    createLock.current = true;
+    setCreating(true);
     onError("");
-    try { const { _id, ...fields } = service; const data = await responseData(await fetch("/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, id: _id }) })); setServices(services.map((item) => item._id === service._id ? data.service : item)); onMessage("Service saved."); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Service could not be saved."); }
+    let created: AdminService | null = null;
+    try {
+      const data = await responseData(await fetch("/api/admin/services", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) }));
+      created = data.service as AdminService;
+      setServices((current) => [...current.filter((item) => item._id !== created?._id), created!].sort((a, b) => a.displayOrder - b.displayOrder));
+      if (createImage) {
+        try {
+          const imageData = await uploadImage(created._id, createImage);
+          created = { ...created, ...imageData.service };
+          setServices((current) => current.map((item) => item._id === created?._id ? created! : item));
+        } catch (reason) {
+          setDraft(blankService());
+          setCreateImage(null);
+          onNavigate("services-list");
+          onError(`Service was created, but its image could not be uploaded: ${reason instanceof Error ? reason.message : "Image upload failed."}`);
+          return;
+        }
+      }
+      setDraft(blankService());
+      setCreateImage(null);
+      onMessage(createImage ? "Service and image created." : "Service created.");
+      onNavigate("services-list");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Service could not be created.");
+    } finally {
+      createLock.current = false;
+      setCreating(false);
+    }
   }
-  async function removeService(service: AdminService) {
-    if (!window.confirm(`Remove “${service.name}”? Services with booking history will be archived.`)) return;
+
+  function openService(item: AdminService) {
+    setEditingService(item);
+    setServiceDraft({ ...item });
+    setEditImage(null);
+  }
+
+  async function saveService(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!serviceDraft || serviceLock.current || imageLock.current) return;
+    serviceLock.current = true;
+    setSaving(true);
     onError("");
-    try { const data = await responseData(await fetch(`/api/admin/services?id=${service._id}`, { method: "DELETE" })); setServices(data.deleted ? services.filter((item) => item._id !== service._id) : services.map((item) => item._id === service._id ? data.service : item)); onMessage(data.archived ? "Service archived to preserve booking history." : "Service deleted."); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Service could not be removed."); }
+    try {
+      const { _id, ...fields } = serviceDraft;
+      const data = await responseData(await fetch("/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, id: _id }) }));
+      const updated = data.service as AdminService;
+      setServices((current) => current.map((item) => item._id === _id ? updated : item));
+      setEditingService(null);
+      setServiceDraft(null);
+      setEditImage(null);
+      onMessage("Service saved.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Service could not be saved.");
+    } finally {
+      serviceLock.current = false;
+      setSaving(false);
+    }
   }
-  async function uploadImage(service: AdminService, file?: File) {
-    if (!file) return; setUploadingId(service._id); onError("");
-    const form = new FormData(); form.set("file", file);
-    try { await responseData(await fetch(`/api/admin/services/${service._id}/image`, { method: "POST", body: form })); const data = await responseData(await fetch("/api/admin/services")); setServices(data.services); onMessage("Service image updated."); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Image could not be uploaded."); }
-    finally { setUploadingId(""); }
+
+  async function uploadEditImage(file?: File) {
+    if (!editingService || !file || imageLock.current || serviceLock.current) return;
+    imageLock.current = true;
+    setUploadingImage(true);
+    onError("");
+    try {
+      const data = await uploadImage(editingService._id, file);
+      const updated = { ...editingService, ...data.service } as AdminService;
+      setEditingService(updated);
+      setServiceDraft((current) => current ? { ...current, ...data.service } : current);
+      setServices((current) => current.map((item) => item._id === updated._id ? updated : item));
+      setEditImage(null);
+      onMessage(data.warning ? `Image updated. ${data.warning}` : "Service image updated.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Image could not be uploaded.");
+    } finally {
+      imageLock.current = false;
+      setUploadingImage(false);
+    }
   }
-  async function removeImage(service: AdminService) {
-    try { await responseData(await fetch(`/api/admin/services/${service._id}/image`, { method: "DELETE" })); const data = await responseData(await fetch("/api/admin/services")); setServices(data.services); onMessage("Service image removed."); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Image could not be removed."); }
+
+  async function removeImage() {
+    if (!editingService || imageLock.current || serviceLock.current) return;
+    imageLock.current = true;
+    setUploadingImage(true);
+    onError("");
+    try {
+      const data = await responseData(await fetch(`/api/admin/services/${editingService._id}/image`, { method: "DELETE" }));
+      const updated = { ...editingService, ...data.service } as AdminService;
+      setEditingService(updated);
+      setServiceDraft((current) => current ? { ...current, ...data.service } : current);
+      setServices((current) => current.map((item) => item._id === updated._id ? updated : item));
+      onMessage(data.warning ? `Service image removed. ${data.warning}` : "Service image removed.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Service image could not be removed.");
+    } finally {
+      imageLock.current = false;
+      setUploadingImage(false);
+    }
   }
-  const edit = (id: string, patch: Partial<AdminService>) => setServices(services.map((item) => item._id === id ? { ...item, ...patch } : item));
-  const priceText = (service: AdminService) => (service.priceConfirmed && service.price != null ? `R${service.price}` : "Price to confirm");
-  if (view === "packages") return <PackageEditor services={services.filter((item) => item.active)} onMessage={onMessage} onError={onError}/>;
+
+  async function confirmDeleteService() {
+    if (!deletingService || deleting) return;
+    setDeleting(true);
+    onError("");
+    try {
+      const data = await responseData(await fetch(`/api/admin/services?id=${deletingService._id}`, { method: "DELETE" }));
+      setServices((current) => data.deleted ? current.filter((item) => item._id !== deletingService._id) : current.map((item) => item._id === deletingService._id ? data.service : item));
+      onMessage(data.archived ? "Service archived to preserve booking history." : "Service deleted.");
+      setDeletingService(null);
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Service could not be removed.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  async function toggleActive(service: AdminService) {
+    const { _id, ...fields } = service;
+    try {
+      const data = await responseData(await fetch("/api/admin/services", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, id: _id, active: !service.active }) }));
+      setServices((current) => current.map((item) => item._id === _id ? data.service : item));
+      onMessage(service.active ? "Service deactivated." : "Service reactivated.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Service status could not be changed.");
+    }
+  }
+
+  if (view === "extras") return <ExtraEditor onMessage={onMessage} onError={onError}/>;
+  if (view === "packages") return <PackageEditor services={services} onMessage={onMessage} onError={onError}/>;
   if (view === "services-add") return <form onSubmit={createService} className={card}>
     <h2 className="font-display text-4xl font-semibold text-deep-berry">New service</h2>
-    <p className="mb-6 mt-2 text-sm text-dark-text/70">Fill in what customers should see before they book. You can add a photo after saving.</p>
-    <ServiceFields value={draft} onChange={(patch) => setDraft({ ...draft, ...patch })}/>
-    <div className="mt-6 flex flex-wrap gap-3"><button disabled={creating} className={primaryBtn}>{creating ? "Creating…" : "Create service"}</button><button type="button" onClick={() => onNavigate("services-list")} className={secondaryBtn}>Cancel</button></div>
+    <p className="mb-6 mt-2 text-sm text-dark-text/70">Fill in what customers should see before they book. Add a photo now or after saving.</p>
+    <ServiceFields value={draft} onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}/>
+    <label className="mt-5 block text-xs">Service image <span className="text-dark-text/60">(JPG, PNG or WebP up to 5 MB)</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setCreateImage(event.target.files?.[0] ?? null)} className="mt-2 block w-full text-sm"/></label>
+    <div className="mt-6 flex flex-wrap gap-3"><button disabled={creating} className={primaryBtn}>{creating ? createImage ? "Creating service and uploading image…" : "Creating…" : "Create service"}</button><button type="button" onClick={() => onNavigate("services-list")} className={secondaryBtn}>Cancel</button></div>
   </form>;
 
   const shown = services.filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase()));
@@ -519,60 +647,266 @@ function ServiceEditor({ view, services, loaded, setServices, onNavigate, onMess
     {loaded && !shown.length && <p className="rounded-2xl border border-dashed border-soft-border bg-surface p-10 text-center text-sm text-dark-text/70">{services.length ? "No services match your search." : "No services yet. Add your first one."}</p>}
     {categories.map((category) => <div key={category}>
       <h2 className="eyebrow mb-3 text-brand-pink">{category}</h2>
-      <div className="space-y-3">{shown.filter((item) => (item.category || "Other") === category).map((service) => <details key={service._id} className="group overflow-hidden rounded-2xl border border-soft-border bg-surface shadow-sm">
-        <summary className="flex cursor-pointer items-center gap-4 p-3 transition-colors hover:bg-pale-blush">
-          <div className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-brand-white"><Image src={service.image || defaultCatalogueImage} alt="" fill sizes="64px" unoptimized className="object-contain p-1.5"/></div>
-          <div className="min-w-0 flex-1"><p className="truncate font-semibold text-deep-berry">{service.name}</p><p className="text-xs text-dark-text/70">{priceText(service)}</p></div>
-          <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${service.active ? "border-success/25 bg-success/10 text-success" : "border-soft-border bg-pale-blush text-dark-text/70"}`}>{service.active ? "Active" : "Archived"}</span>
-          <span aria-hidden="true" className="px-2 text-xs font-semibold text-brand-pink group-open:hidden">Edit</span><span aria-hidden="true" className="hidden px-2 text-xs font-semibold text-brand-pink group-open:inline">Close</span>
-        </summary>
-        <div className="border-t border-soft-border p-5">
-          <div className="mb-5 flex flex-wrap items-center gap-3"><label className={`${secondaryBtn} inline-flex cursor-pointer items-center`}>{uploadingId === service._id ? "Uploading…" : "Upload or replace image"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingId === service._id} onChange={(event) => void uploadImage(service, event.target.files?.[0])} className="sr-only"/></label>{service.imagePublicId && <button type="button" onClick={() => void removeImage(service)} className="text-sm underline">Remove image</button>}</div>
-          <ServiceFields value={service} onChange={(patch) => edit(service._id, patch)}/>
-          <div className="mt-5 flex flex-wrap gap-2"><button type="button" onClick={() => void saveService(service)} className={primaryBtn}>Save changes</button><button type="button" onClick={() => void saveService({ ...service, active: !service.active })} className={secondaryBtn}>{service.active ? "Deactivate" : "Reactivate"}</button><button type="button" onClick={() => void removeService(service)} className={secondaryBtn}>Delete or archive</button></div>
-        </div>
-      </details>)}</div>
+      <div className="space-y-3">{shown.filter((item) => (item.category || "Other") === category).map((service) => <article key={service._id} className="flex flex-wrap items-center gap-4 rounded-2xl border border-soft-border bg-surface p-3 shadow-sm">
+        <div className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-brand-white"><Image src={service.image || defaultCatalogueImage} alt="" fill sizes="64px" unoptimized className="object-contain p-1.5"/></div>
+        <div className="min-w-0 flex-1"><p className="truncate font-semibold text-deep-berry">{service.name}</p><p className="text-xs text-dark-text/70">{service.priceConfirmed && service.price != null ? `R${service.price}` : "Price to confirm"}</p></div>
+        <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${service.active ? "border-success/25 bg-success/10 text-success" : "border-soft-border bg-pale-blush text-dark-text/70"}`}>{service.active ? "Active" : "Inactive"}</span>
+        <button type="button" onClick={() => openService(service)} className={secondaryBtn}>Edit</button>
+        <button type="button" onClick={() => void toggleActive(service)} className={secondaryBtn}>{service.active ? "Deactivate" : "Reactivate"}</button>
+        <button type="button" onClick={() => setDeletingService(service)} className={secondaryBtn}>Delete or archive</button>
+      </article>)}</div>
     </div>)}
+    <AdminModal open={Boolean(editingService && serviceDraft)} title="Edit service" description="Update the service catalogue details and image." dirty={Boolean(serviceDraft && editingService && (JSON.stringify(serviceDraft) !== JSON.stringify(editingService) || editImage))} onClose={() => { setEditingService(null); setServiceDraft(null); setEditImage(null); }}>
+      {serviceDraft && <form onSubmit={saveService}>
+        <ServiceFields value={serviceDraft} onChange={(patch) => setServiceDraft((current) => current ? { ...current, ...patch } : current)}/>
+        <div className="mt-5 rounded-2xl border border-soft-border bg-pale-blush/60 p-4">
+          <p className="text-sm font-semibold text-deep-berry">Service image</p>
+          <div className="relative mt-3 aspect-video max-w-xs overflow-hidden rounded-xl bg-pale-blush">
+            <Image src={serviceDraft.image || defaultCatalogueImage} alt={`${serviceDraft.name || "Service"} image preview`} fill sizes="320px" className="object-cover"/>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <label className={`${secondaryBtn} inline-flex cursor-pointer items-center gap-2 ${uploadingImage ? "pointer-events-none opacity-50" : ""}`}><FiUpload aria-hidden="true"/>{uploadingImage ? "Uploading…" : "Upload or replace image"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingImage || saving} onChange={(event) => { const file = event.target.files?.[0]; setEditImage(file ?? null); if (file) void uploadEditImage(file); event.currentTarget.value = ""; }} className="sr-only"/></label>
+            {serviceDraft.imagePublicId && <button type="button" disabled={uploadingImage || saving} onClick={() => void removeImage()} className="text-sm text-deep-berry underline disabled:opacity-50">Remove image</button>}
+          </div>
+          {editImage && <p className="mt-2 text-xs text-dark-text/70">Selected: {editImage.name}</p>}
+        </div>
+        <div className="mt-6"><button type="submit" disabled={saving || uploadingImage} className={primaryBtn}>{saving ? "Saving…" : "Save Changes"}</button></div>
+      </form>}
+    </AdminModal>
+    <AdminModal open={Boolean(deletingService)} title="Remove service?" description={deletingService ? `Remove ${deletingService.name}? Services with booking or package references will be archived.` : undefined} showCancel={false} onClose={() => setDeletingService(null)}>
+      <div className="flex justify-end gap-2"><button type="button" disabled={deleting} onClick={() => setDeletingService(null)} className={secondaryBtn}>Cancel</button><button type="button" disabled={deleting} onClick={() => void confirmDeleteService()} className="min-h-11 rounded-xl bg-deep-berry px-5 text-sm font-semibold text-white disabled:opacity-50">{deleting ? "Removing…" : "Confirm removal"}</button></div>
+    </AdminModal>
   </section>;
 }
+
 function ServiceFields({ value, onChange }: { value: Partial<AdminService>; onChange: (patch: Partial<AdminService>) => void }) {
   return <div className="grid gap-3 sm:grid-cols-2">
     <label className="text-xs">Service name<input required minLength={2} maxLength={100} value={value.name || ""} onChange={(event) => onChange({ name: event.target.value })} className={input + " mt-1"}/></label>
-    <label className="text-xs">Category<input maxLength={80} value={value.category || ""} onChange={(event) => onChange({ category: event.target.value })} className={input + " mt-1"}/></label>
+    <label className="text-xs">Category<input required minLength={2} maxLength={80} value={value.category || ""} onChange={(event) => onChange({ category: event.target.value })} className={input + " mt-1"}/></label>
     <label className="text-xs">Display order<input type="number" min={0} max={10000} value={value.displayOrder ?? 0} onChange={(event) => onChange({ displayOrder: Number(event.target.value) })} className={input + " mt-1"}/></label>
+    <label className="text-xs">Price (R)<input type="number" min={1} step={1} value={value.price ?? ""} onChange={(event) => onChange({ price: event.target.value === "" ? undefined : Number(event.target.value) })} className={input + " mt-1"}/></label>
     <label className="text-xs sm:col-span-2">Short description<textarea maxLength={500} rows={2} value={value.description || ""} onChange={(event) => onChange({ description: event.target.value })} className="mt-1 w-full rounded-lg border border-soft-border bg-surface p-3 text-sm"/></label>
     <label className="text-xs sm:col-span-2">Full description<textarea maxLength={3000} rows={4} value={value.fullDescription || ""} onChange={(event) => onChange({ fullDescription: event.target.value })} className="mt-1 w-full rounded-lg border border-soft-border bg-surface p-3 text-sm"/></label>
-    <label className="text-xs">Price (R)<input type="number" min={1} step={1} value={value.price ?? ""} onChange={(event) => onChange({ price: event.target.value === "" ? undefined : Number(event.target.value) })} className={input + " mt-1"}/></label>
-    <label className="flex items-center gap-2 self-end pb-3 text-xs"><input type="checkbox" checked={value.priceConfirmed === true} disabled={value.price == null} onChange={(event) => onChange({ priceConfirmed: event.target.checked })}/> Price confirmed for customers</label>
+    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={value.priceConfirmed === true} disabled={value.price == null} onChange={(event) => onChange({ priceConfirmed: event.target.checked })}/> Price confirmed for customers</label>
+    <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={value.active !== false} onChange={(event) => onChange({ active: event.target.checked })}/> Service is active</label>
     <p className="text-[11px] text-dark-text/70 sm:col-span-2">Leave the price unconfirmed until the business approves it. Customers will see that the final price needs studio confirmation.</p>
-    <div className="border-t border-soft-border pt-4 sm:col-span-2"><h3 className="font-semibold">Optional extras</h3><p className="mt-1 text-xs text-dark-text/70">Extras configured here are available only with this service. Prices are per nail or per design as selected.</p><div className="mt-3 space-y-3">{(value.extras ?? []).map((extra, index) => <div key={extra.key} className="grid gap-2 rounded-lg bg-soft-pink/50 p-3 sm:grid-cols-[1fr_1fr_120px_150px_auto] sm:items-end"><label className="text-[11px]">Name<input value={extra.name} maxLength={100} onChange={(event) => onChange({ extras: value.extras?.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} className={input + " mt-1"}/></label><label className="text-[11px]">Key<input value={extra.key} maxLength={80} onChange={(event) => onChange({ extras: value.extras?.map((item, itemIndex) => itemIndex === index ? { ...item, key: event.target.value } : item) })} className={input + " mt-1"}/></label><label className="text-[11px]">Price (R)<input type="number" min={1} step={1} value={extra.unitPrice} onChange={(event) => onChange({ extras: value.extras?.map((item, itemIndex) => itemIndex === index ? { ...item, unitPrice: Number(event.target.value) } : item) })} className={input + " mt-1"}/></label><label className="text-[11px]">Charge<select value={extra.method} onChange={(event) => onChange({ extras: value.extras?.map((item, itemIndex) => itemIndex === index ? { ...item, method: event.target.value as AdminExtra["method"] } : item) })} className={input + " mt-1"}><option value="PER_NAIL">Per nail</option><option value="PER_DESIGN">Per design</option></select></label><button type="button" aria-label={`Remove ${extra.name}`} onClick={() => onChange({ extras: value.extras?.filter((_, itemIndex) => itemIndex !== index) })} className="px-2 py-2 text-sm underline">Remove</button></div>)}</div><button type="button" onClick={() => onChange({ extras: [...(value.extras ?? []), { key: `extra-${crypto.randomUUID().slice(0, 8)}`, name: "", unitPrice: 1, method: "PER_NAIL" }] })} className="mt-3 text-xs font-semibold text-deep-berry underline">Add optional extra</button></div>
   </div>;
 }
 
+function ExtraEditor({ onMessage, onError }: { onMessage: (message: string) => void; onError: (message: string) => void }) {
+  const [extras, setExtras] = useState<AdminExtra[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [selected, setSelected] = useState<AdminExtra | null>(null);
+  const [draft, setDraft] = useState(blankExtra());
+  const [saving, setSaving] = useState(false);
+  const [deletingExtra, setDeletingExtra] = useState<AdminExtra | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const saveLock = useRef(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/admin/extras", { signal: controller.signal }).then(responseData).then((data) => setExtras(data.extras ?? [])).catch((reason: Error) => { if (!controller.signal.aborted) onError(reason.message); }).finally(() => { if (!controller.signal.aborted) setLoaded(true); });
+    return () => controller.abort();
+  }, [onError]);
+
+  function openCreate() {
+    setSelected(null);
+    setDraft({ ...blankExtra(), displayOrder: extras.length * 10 });
+    setModalOpen(true);
+  }
+  function openEdit(extra: AdminExtra) {
+    setSelected(extra);
+    setDraft({ ...extra });
+    setModalOpen(true);
+  }
+  function closeEditor() {
+    setModalOpen(false);
+    setSelected(null);
+  }
+  async function saveExtra(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    onError("");
+    try {
+      const response = await fetch("/api/admin/extras", {
+        method: selected ? "PATCH" : "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...draft, ...(selected ? { id: selected._id } : {}) }),
+      });
+      const data = await responseData(response);
+      setExtras((current) => selected ? current.map((item) => item._id === selected._id ? data.extra : item) : [...current, data.extra].sort((a, b) => a.displayOrder - b.displayOrder));
+      closeEditor();
+      onMessage(selected ? "Extra saved." : "Extra created.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Extra could not be saved.");
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  }
+  async function toggleExtra(extra: AdminExtra) {
+    const { _id, ...fields } = extra;
+    try {
+      const data = await responseData(await fetch("/api/admin/extras", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, id: _id, active: !extra.active }) }));
+      setExtras((current) => current.map((item) => item._id === _id ? data.extra : item));
+      onMessage(extra.active ? "Extra deactivated." : "Extra activated.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Extra status could not be changed.");
+    }
+  }
+  async function confirmDelete() {
+    if (!deletingExtra || deleting) return;
+    setDeleting(true);
+    try {
+      const data = await responseData(await fetch(`/api/admin/extras?id=${deletingExtra._id}`, { method: "DELETE" }));
+      setExtras((current) => data.deleted ? current.filter((item) => item._id !== deletingExtra._id) : current.map((item) => item._id === deletingExtra._id ? data.extra : item));
+      onMessage(data.archived ? "Extra archived to preserve booking history." : "Extra deleted.");
+      setDeletingExtra(null);
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Extra could not be removed.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+  const dirty = JSON.stringify(draft) !== JSON.stringify(selected ?? { ...draft, _id: undefined });
+  return <section className={`${card} space-y-5`}>
+    <div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="font-display text-4xl font-semibold text-deep-berry">Optional extras</h2><p className="mt-2 text-sm text-dark-text/70">Extras are independent of services and packages. Active extras appear in booking checkout.</p></div><button type="button" onClick={openCreate} className={`${primaryBtn} inline-flex items-center gap-2`}><FiPlusCircle aria-hidden="true"/>Add extra</button></div>
+    {!loaded ? <p aria-live="polite" className="rounded-xl bg-pale-blush p-5 text-sm text-dark-text/70">Loading extras…</p>
+      : !extras.length ? <p className="rounded-2xl border border-dashed border-soft-border p-10 text-center text-sm text-dark-text/70">No extras yet. Add the first extra to offer it at checkout.</p>
+        : <div className="space-y-3">{extras.map((extra) => <article key={extra._id} className="flex flex-wrap items-center gap-4 rounded-2xl border border-soft-border bg-surface p-4">
+          <div className="min-w-0 flex-1"><h3 className="font-semibold text-deep-berry">{extra.name}</h3><p className="text-xs text-dark-text/70">{extra.method === "PER_NAIL" ? "Per nail" : "Per design"} · {extra.key}</p>{extra.description && <p className="mt-1 text-xs text-dark-text/70">{extra.description}</p>}</div>
+          <p className="font-semibold text-deep-berry">R{extra.unitPrice} <span className="text-xs font-normal text-dark-text/70">/ {extra.method === "PER_NAIL" ? "nail" : "design"}</span></p>
+          <span className={`rounded-full border px-2.5 py-1 text-[10px] font-semibold ${extra.active ? "border-success/25 bg-success/10 text-success" : "border-soft-border bg-pale-blush text-dark-text/70"}`}>{extra.active ? "Active" : "Inactive"}</span>
+          <button type="button" onClick={() => openEdit(extra)} className={secondaryBtn}>Edit</button>
+          <button type="button" onClick={() => void toggleExtra(extra)} className={secondaryBtn}>{extra.active ? "Deactivate" : "Activate"}</button>
+          <button type="button" onClick={() => setDeletingExtra(extra)} className={secondaryBtn}>Delete</button>
+        </article>)}</div>}
+    <AdminModal open={modalOpen} title={selected ? "Edit extra" : "Add extra"} description="Choose a clear name, unit price and charging method." dirty={dirty} onClose={closeEditor}>
+      <form onSubmit={saveExtra} className="grid gap-4 sm:grid-cols-2">
+        <label className="text-sm">Extra name<input required minLength={2} maxLength={100} value={draft.name} onChange={(event) => { const name = event.target.value; setDraft((current) => ({ ...current, name, ...(selected ? {} : { key: name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) }) })); }} className={`${input} mt-1`}/></label>
+        <label className="text-sm">Unique key<input required pattern="[a-z0-9][a-z0-9_-]{1,79}" maxLength={80} value={draft.key} onChange={(event) => setDraft((current) => ({ ...current, key: event.target.value.toLowerCase() }))} className={`${input} mt-1`}/></label>
+        <label className="text-sm">Unit price (R)<input type="number" required min={1} step={1} value={draft.unitPrice} onChange={(event) => setDraft((current) => ({ ...current, unitPrice: Number(event.target.value) }))} className={`${input} mt-1`}/></label>
+        <label className="text-sm">Charging method<select value={draft.method} onChange={(event) => setDraft((current) => ({ ...current, method: event.target.value as AdminExtra["method"] }))} className={`${input} mt-1`}><option value="PER_NAIL">Per nail</option><option value="PER_DESIGN">Per design</option></select></label>
+        <label className="text-sm sm:col-span-2">Description <span className="text-dark-text/60">(optional)</span><textarea maxLength={500} rows={3} value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} className="mt-1 w-full rounded-xl border border-pale-blush bg-surface p-3 text-sm"/></label>
+        <label className="text-sm">Display order<input type="number" min={0} max={10000} value={draft.displayOrder} onChange={(event) => setDraft((current) => ({ ...current, displayOrder: Number(event.target.value) }))} className={`${input} mt-1`}/></label>
+        <label className="flex items-center gap-2 self-center text-sm"><input type="checkbox" checked={draft.active} onChange={(event) => setDraft((current) => ({ ...current, active: event.target.checked }))}/> Available at checkout</label>
+        <div className="sm:col-span-2"><button type="submit" disabled={saving} className={primaryBtn}>{saving ? "Saving…" : selected ? "Save Changes" : "Create Extra"}</button></div>
+      </form>
+    </AdminModal>
+    <AdminModal open={Boolean(deletingExtra)} title="Delete extra?" description={deletingExtra ? `Delete ${deletingExtra.name}? Extras on historical bookings will be archived instead.` : undefined} showCancel={false} onClose={() => setDeletingExtra(null)}>
+      <div className="flex justify-end gap-2"><button type="button" disabled={deleting} onClick={() => setDeletingExtra(null)} className={secondaryBtn}>Cancel</button><button type="button" disabled={deleting} onClick={() => void confirmDelete()} className="min-h-11 rounded-xl bg-deep-berry px-5 text-sm font-semibold text-white disabled:opacity-50">{deleting ? "Removing…" : "Confirm deletion"}</button></div>
+    </AdminModal>
+  </section>;
+}
+
+type PackageDraft = Omit<AdminPackage, "_id">;
 function PackageEditor({ services, onMessage, onError }: { services: AdminService[]; onMessage: (message: string) => void; onError: (message: string) => void }) {
   const [packages, setPackages] = useState<AdminPackage[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [draft, setDraft] = useState({ name: "", description: "", serviceIds: [] as string[], displayOrder: 0, active: true });
+  const [draft, setDraft] = useState<PackageDraft>({ name: "", description: "", serviceIds: [], displayOrder: 0, active: true });
+  const [editing, setEditing] = useState<AdminPackage | null>(null);
+  const [packageDraft, setPackageDraft] = useState<AdminPackage | null>(null);
+  const [deletingPackage, setDeletingPackage] = useState<AdminPackage | null>(null);
   const [saving, setSaving] = useState(false);
-  useEffect(() => { void fetch("/api/admin/packages").then(responseData).then((data) => setPackages(data.packages ?? [])).catch((reason: Error) => onError(reason.message)).finally(() => setLoaded(true)); }, [onError]);
-  async function savePackage(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (draft.serviceIds.length < 2) { onError("Select at least two services for the package."); return; }
-    setSaving(true); onError("");
-    try { const data = await responseData(await fetch("/api/admin/packages", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) })); setPackages([...packages, data.package]); setDraft({ name: "", description: "", serviceIds: [], displayOrder: packages.length * 10, active: true }); onMessage("Package created. Its price is calculated from current component prices."); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Package could not be created."); }
-    finally { setSaving(false); }
+  const [deleting, setDeleting] = useState(false);
+  const saveLock = useRef(false);
+  useEffect(() => { const controller = new AbortController(); void fetch("/api/admin/packages", { signal: controller.signal }).then(responseData).then((data) => setPackages(data.packages ?? [])).catch((reason: Error) => { if (!controller.signal.aborted) onError(reason.message); }).finally(() => { if (!controller.signal.aborted) setLoaded(true); }); return () => controller.abort(); }, [onError]);
+
+  async function createPackage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (draft.serviceIds.length < 2 || saveLock.current) { if (draft.serviceIds.length < 2) onError("Select at least two services for the package."); return; }
+    saveLock.current = true;
+    setSaving(true);
+    onError("");
+    try {
+      const data = await responseData(await fetch("/api/admin/packages", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(draft) }));
+      setPackages((current) => [...current, data.package]);
+      setDraft({ name: "", description: "", serviceIds: [], displayOrder: packages.length * 10, active: true });
+      onMessage("Package created. Its price is calculated from current component prices.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Package could not be created.");
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
   }
-  async function updatePackage(item: AdminPackage, patch: Partial<AdminPackage>) {
+  function openEdit(item: AdminPackage) {
+    setEditing(item);
+    setPackageDraft({ ...item });
+  }
+  function closeEdit() {
+    setEditing(null);
+    setPackageDraft(null);
+  }
+  async function updatePackage(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing || !packageDraft || saveLock.current) return;
+    if (packageDraft.serviceIds.length < 2) { onError("Select at least two services for the package."); return; }
+    saveLock.current = true;
+    setSaving(true);
+    try {
+      const { _id, ...fields } = packageDraft;
+      const data = await responseData(await fetch("/api/admin/packages", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, id: _id }) }));
+      setPackages((current) => current.map((item) => item._id === _id ? data.package : item));
+      closeEdit();
+      onMessage("Package saved.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Package could not be saved.");
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  }
+  async function togglePackage(item: AdminPackage) {
     const { _id, ...fields } = item;
-    try { const data = await responseData(await fetch("/api/admin/packages", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, ...patch, id: _id }) })); setPackages(packages.map((existing) => existing._id === item._id ? data.package : existing)); onMessage("Package saved."); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Package could not be saved."); }
+    try {
+      const data = await responseData(await fetch("/api/admin/packages", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...fields, id: _id, active: !item.active }) }));
+      setPackages((current) => current.map((existing) => existing._id === _id ? data.package : existing));
+      onMessage(item.active ? "Package deactivated." : "Package activated.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Package status could not be changed.");
+    }
   }
-  async function removePackage(item: AdminPackage) {
-    if (!window.confirm(`Remove “${item.name}”? Packages with booking history will be archived.`)) return;
-    try { const data = await responseData(await fetch(`/api/admin/packages?id=${item._id}`, { method: "DELETE" })); setPackages(data.deleted ? packages.filter((entry) => entry._id !== item._id) : packages.map((entry) => entry._id === item._id ? data.package : entry)); onMessage(data.archived ? "Package archived to preserve booking history." : "Package removed."); }
-    catch (reason) { onError(reason instanceof Error ? reason.message : "Package could not be removed."); }
+  async function confirmDeletePackage() {
+    if (!deletingPackage || deleting) return;
+    setDeleting(true);
+    try {
+      const data = await responseData(await fetch(`/api/admin/packages?id=${deletingPackage._id}`, { method: "DELETE" }));
+      setPackages((current) => data.deleted ? current.filter((item) => item._id !== deletingPackage._id) : current.map((item) => item._id === deletingPackage._id ? data.package : item));
+      setDeletingPackage(null);
+      onMessage(data.archived ? "Package archived to preserve booking history." : "Package removed.");
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : "Package could not be removed.");
+    } finally {
+      setDeleting(false);
+    }
   }
-  const serviceChecks = (ids: string[], setIds: (ids: string[]) => void) => <div className="grid gap-2 sm:grid-cols-2">{services.map((service) => <label key={service._id} className="flex items-start gap-2 text-xs"><input type="checkbox" checked={ids.includes(service._id)} onChange={(event) => setIds(event.target.checked ? [...ids, service._id] : ids.filter((id) => id !== service._id))}/><span>{service.name} · {service.priceConfirmed && service.price != null ? `R${service.price}` : "price to be confirmed"}</span></label>)}</div>;
-  const fieldSet = (item: { name: string; description: string; serviceIds: string[]; displayOrder: number }, change: (patch: Partial<typeof item>) => void) => <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs">Package name<input required minLength={3} maxLength={120} value={item.name} onChange={(event) => change({ name: event.target.value })} className={input + " mt-1"}/></label><label className="text-xs">Display order<input type="number" min={0} max={10000} value={item.displayOrder} onChange={(event) => change({ displayOrder: Number(event.target.value) })} className={input + " mt-1"}/></label><label className="text-xs sm:col-span-2">Description<textarea maxLength={1000} value={item.description} onChange={(event) => change({ description: event.target.value })} className="mt-1 w-full rounded-lg border border-soft-border bg-surface p-3 text-sm"/></label><div className="text-xs sm:col-span-2"><p className="mb-2 font-medium">Included services</p>{serviceChecks(item.serviceIds, (serviceIds) => change({ serviceIds }))}</div><p className="text-[11px] text-dark-text/70">Package price is always the sum of its included services. No discount is applied.</p></div>;
-  return <section className="rounded-3xl border border-soft-border bg-surface p-5 shadow-sm md:p-7"><h2 className="font-display text-4xl">Combination packages</h2><p className="mb-5 mt-2 text-sm text-dark-text/70">Package prices are calculated from the current prices of their included services. No discounts are applied.</p><form onSubmit={savePackage} className="border-b border-soft-border pb-6">{fieldSet(draft, (patch) => setDraft({ ...draft, ...patch }))}<button disabled={saving} className="mt-4 rounded-xl bg-strong-pink px-5 py-3 text-sm font-semibold text-charcoal transition-colors hover:bg-raised-surface hover:text-silver disabled:opacity-50">{saving ? "Saving…" : "Add package"}</button></form>{loaded && !packages.length && <p className="py-4 text-sm text-dark-text/70">No packages have been configured.</p>}<div className="divide-y divide-soft-border">{packages.map((item) => <details key={item._id} className="py-4"><summary className="flex cursor-pointer items-center justify-between gap-4 text-sm font-semibold text-deep-berry"><span>{item.name}</span><span className={`rounded-full border px-2.5 py-1 text-[10px] ${item.active ? "border-success/25 bg-success/10 text-success" : "border-soft-border bg-pale-blush text-dark-text/70"}`}>{item.active ? "Active" : "Archived"}</span></summary><div className="pt-4">{fieldSet(item, (patch) => setPackages(packages.map((existing) => existing._id === item._id ? { ...existing, ...patch } : existing)))}<div className="mt-4 flex gap-2"><button type="button" onClick={() => void updatePackage(item, item)} className="rounded-xl bg-strong-pink px-4 py-2 text-sm font-semibold text-charcoal transition-colors hover:bg-raised-surface hover:text-silver">Save changes</button><button type="button" onClick={() => void updatePackage(item, { active: !item.active })} className="rounded-xl border border-soft-border px-4 py-2 text-sm transition-colors hover:bg-pale-blush">{item.active ? "Deactivate" : "Reactivate"}</button><button type="button" onClick={() => void removePackage(item)} className="rounded-xl border border-soft-border px-4 py-2 text-sm transition-colors hover:bg-pale-blush">Delete or archive</button></div></div></details>)}</div></section>;
+  function serviceChecks(ids: string[], setIds: (ids: string[]) => void) {
+    return <div className="grid gap-2 sm:grid-cols-2">{services.map((service) => <label key={service._id} className={`flex items-start gap-2 text-xs ${!service.active && !ids.includes(service._id) ? "opacity-50" : ""}`}><input type="checkbox" checked={ids.includes(service._id)} disabled={!service.active && !ids.includes(service._id)} onChange={(event) => setIds(event.target.checked ? [...ids, service._id] : ids.filter((id) => id !== service._id))}/><span>{service.name} · {service.priceConfirmed && service.price != null ? `R${service.price}` : "price to be confirmed"}{!service.active ? " · inactive" : ""}</span></label>)}</div>;
+  }
+  function packageFields(value: PackageDraft, change: (patch: Partial<PackageDraft>) => void) {
+    return <div className="grid gap-3 sm:grid-cols-2">
+      <label className="text-xs">Package name<input required minLength={3} maxLength={120} value={value.name} onChange={(event) => change({ name: event.target.value })} className={input + " mt-1"}/></label>
+      <label className="text-xs">Display order<input type="number" min={0} max={10000} value={value.displayOrder} onChange={(event) => change({ displayOrder: Number(event.target.value) })} className={input + " mt-1"}/></label>
+      <label className="text-xs sm:col-span-2">Description<textarea maxLength={1000} value={value.description} onChange={(event) => change({ description: event.target.value })} className="mt-1 w-full rounded-lg border border-soft-border bg-surface p-3 text-sm"/></label>
+      <div className="text-xs sm:col-span-2"><p className="mb-2 font-medium">Included services</p>{serviceChecks(value.serviceIds, (serviceIds) => change({ serviceIds }))}</div>
+      <p className="text-[11px] text-dark-text/70 sm:col-span-2">Package price is always the sum of its included services. No discount is applied.</p>
+      <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={value.active} onChange={(event) => change({ active: event.target.checked })}/> Package is active</label>
+    </div>;
+  }
+  const packageDirty = Boolean(editing && packageDraft && JSON.stringify(editing) !== JSON.stringify(packageDraft));
+  return <section className={`${card} space-y-5`}>
+    <div><h2 className="font-display text-4xl">Combination packages</h2><p className="mt-2 text-sm text-dark-text/70">Package prices are calculated from current prices of included services. Extras are selected independently at checkout.</p></div>
+    <form onSubmit={createPackage} className="border-b border-soft-border pb-6">{packageFields(draft, (patch) => setDraft((current) => ({ ...current, ...patch })))}<button disabled={saving} className={`${primaryBtn} mt-4`}>{saving ? "Saving…" : "Add package"}</button></form>
+    {loaded && !packages.length && <p className="rounded-2xl border border-dashed border-soft-border p-8 text-center text-sm text-dark-text/70">No packages have been configured.</p>}
+    <div className="space-y-3">{packages.map((item) => <article key={item._id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-soft-border bg-surface p-4"><div className="min-w-0 flex-1"><p className="font-semibold text-deep-berry">{item.name}</p><p className="text-xs text-dark-text/70">{item.serviceIds.length} included services</p></div><span className={`rounded-full border px-2.5 py-1 text-[10px] ${item.active ? "border-success/25 bg-success/10 text-success" : "border-soft-border bg-pale-blush text-dark-text/70"}`}>{item.active ? "Active" : "Inactive"}</span><button type="button" onClick={() => openEdit(item)} className={secondaryBtn}>Edit</button><button type="button" onClick={() => void togglePackage(item)} className={secondaryBtn}>{item.active ? "Deactivate" : "Activate"}</button><button type="button" onClick={() => setDeletingPackage(item)} className={secondaryBtn}>Delete or archive</button></article>)}</div>
+    <AdminModal open={Boolean(editing && packageDraft)} title="Edit package" description="Update its name, description, included services and active status." dirty={packageDirty} onClose={closeEdit}>
+      {packageDraft && <form onSubmit={updatePackage}>{packageFields(packageDraft, (patch) => setPackageDraft((current) => current ? { ...current, ...patch } : current))}<button type="submit" disabled={saving} className={`${primaryBtn} mt-6`}>{saving ? "Saving…" : "Save Changes"}</button></form>}
+    </AdminModal>
+    <AdminModal open={Boolean(deletingPackage)} title="Remove package?" description={deletingPackage ? `Remove ${deletingPackage.name}? Packages with booking history will be archived.` : undefined} showCancel={false} onClose={() => setDeletingPackage(null)}>
+      <div className="flex justify-end gap-2"><button type="button" disabled={deleting} onClick={() => setDeletingPackage(null)} className={secondaryBtn}>Cancel</button><button type="button" disabled={deleting} onClick={() => void confirmDeletePackage()} className="min-h-11 rounded-xl bg-deep-berry px-5 text-sm font-semibold text-white disabled:opacity-50">{deleting ? "Removing…" : "Confirm removal"}</button></div>
+    </AdminModal>
+  </section>;
 }

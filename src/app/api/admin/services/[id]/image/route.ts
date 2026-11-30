@@ -21,6 +21,8 @@ type Context = { params: Promise<{ id: string }> };
 export async function POST(request: Request, { params }: Context) {
   if (!(await validAdminSession())) return Response.json({ error: "Unauthorized" }, { status: 401 });
   if (!cloudinaryConfigured()) return Response.json({ error: "Image uploads are not configured. Add the Cloudinary server credentials." }, { status: 503 });
+  let uploadedPublicId = "";
+  let imageSaved = false;
   try {
     const { id } = await params;
     if (!mongoose.isValidObjectId(id)) return Response.json({ error: "Invalid service." }, { status: 400 });
@@ -34,6 +36,7 @@ export async function POST(request: Request, { params }: Context) {
     if (!hasValidSignature(bytes, file.type)) return Response.json({ error: "This file is not a valid JPG, PNG, or WebP image." }, { status: 400 });
     const folder = "SboshsNailStudio/Services";
     const publicId = `${folder}/${randomUUID()}`; const timestamp = Math.floor(Date.now() / 1000).toString();
+    uploadedPublicId = publicId;
     const signature = cloudinarySignature({ asset_folder: folder, public_id: publicId, timestamp });
     const body = new FormData();
     body.set("file", new Blob([bytes], { type: file.type }), file.name.replace(/[\r\n"\\]/g, "_").slice(0, 100));
@@ -44,9 +47,14 @@ export async function POST(request: Request, { params }: Context) {
     if (!uploaded.secure_url?.startsWith(`https://res.cloudinary.com/${cloud}/image/upload/`) || uploaded.public_id !== publicId) return Response.json({ error: "The uploaded image could not be verified." }, { status: 502 });
     const oldPublicId = service.imagePublicId;
     service.image = uploaded.secure_url; service.imagePublicId = publicId; await service.save();
-    if (oldPublicId && cloudinaryPublicId(oldPublicId)) await destroyCloudinaryImage(oldPublicId).catch(() => false);
-    return Response.json({ image: service.image });
-  } catch { return Response.json({ error: "Image could not be uploaded." }, { status: 503 }); }
+    imageSaved = true;
+    let cleanupWarning = "";
+    if (oldPublicId && cloudinaryPublicId(oldPublicId) && !(await destroyCloudinaryImage(oldPublicId).catch(() => false))) cleanupWarning = "The previous Cloudinary image could not be removed.";
+    return Response.json({ service: { _id: String(service._id), image: service.image, imagePublicId: service.imagePublicId }, ...(cleanupWarning ? { warning: cleanupWarning } : {}) });
+  } catch {
+    if (uploadedPublicId && !imageSaved) await destroyCloudinaryImage(uploadedPublicId).catch(() => false);
+    return Response.json({ error: "Image could not be uploaded." }, { status: 503 });
+  }
 }
 
 export async function DELETE(_request: Request, { params }: Context) {
@@ -58,7 +66,9 @@ export async function DELETE(_request: Request, { params }: Context) {
     await connectDb(); const service = await Service.findById(id);
     if (!service) return Response.json({ error: "Service not found." }, { status: 404 });
     const oldPublicId = service.imagePublicId; service.image = defaultCatalogueImage; service.imagePublicId = ""; await service.save();
-    if (oldPublicId && cloudinaryPublicId(oldPublicId)) await destroyCloudinaryImage(oldPublicId).catch(() => false);
-    return Response.json({ service });
+    const cleanupWarning = oldPublicId && cloudinaryPublicId(oldPublicId) && !(await destroyCloudinaryImage(oldPublicId).catch(() => false))
+      ? "The previous Cloudinary image could not be removed."
+      : "";
+    return Response.json({ service: { _id: String(service._id), image: service.image, imagePublicId: service.imagePublicId }, ...(cleanupWarning ? { warning: cleanupWarning } : {}) });
   } catch { return Response.json({ error: "Service image could not be removed." }, { status: 503 }); }
 }
