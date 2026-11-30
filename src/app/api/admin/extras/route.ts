@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Check the extra details." }, { status: 400 });
     const values = validateExtraFields(body);
-    if (!values) return Response.json({ error: "Enter a valid name, key, price and charging method." }, { status: 400 });
+    if (!values) return Response.json({ error: "Enter a valid name, key, price (required when active), charging method and image gallery." }, { status: 400 });
     await connectDb();
     const duplicateName = await Extra.findOne({ nameNormalized: values.nameNormalized }).lean();
     if (duplicateName) return Response.json({ error: "An extra already uses that name." }, { status: 409 });
@@ -40,13 +40,16 @@ export async function PATCH(request: Request) {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.id !== "string" || !mongoose.isValidObjectId(body.id)) return Response.json({ error: "Invalid extra." }, { status: 400 });
     const values = validateExtraFields(body);
-    if (!values) return Response.json({ error: "Enter a valid name, key, price and charging method." }, { status: 400 });
+    if (!values) return Response.json({ error: "Enter a valid name, key, price (required when active), charging method and image gallery." }, { status: 400 });
     await connectDb();
     const duplicateName = await Extra.findOne({ _id: { $ne: body.id }, nameNormalized: values.nameNormalized }).lean();
     if (duplicateName) return Response.json({ error: "An extra already uses that name." }, { status: 409 });
-    const update = values.active
-      ? { $set: values, $unset: { archivedAt: 1 } }
-      : { $set: { ...values, archivedAt: new Date() } };
+    const $set = values.active ? values : { ...values, archivedAt: new Date() };
+    const $unset = {
+      ...(values.active ? { archivedAt: 1 } : {}),
+      ...(values.unitPrice === undefined ? { unitPrice: 1 } : {}),
+    };
+    const update = { $set, ...(Object.keys($unset).length ? { $unset } : {}) };
     const extra = await Extra.findByIdAndUpdate(body.id, update, { returnDocument: "after", runValidators: true });
     return extra ? Response.json({ extra: extra.toObject() }) : Response.json({ error: "Extra not found." }, { status: 404 });
   } catch (error) {

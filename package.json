@@ -9,6 +9,7 @@
     "lint": "eslint",
     "seed:availability": "tsx scripts/seed-availability.ts",
     "seed:catalogue": "tsx scripts/seed-catalogue.ts",
+    "migrate:service-images": "tsx scripts/migrate-service-images.ts",
     "migrate:independent-extras": "tsx scripts/migrate-independent-extras.ts",
     "test": "vitest run",
     "test:db:init": "tsx scripts/init-test-replica.ts",

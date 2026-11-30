@@ -481,6 +481,34 @@ describe("MongoDB booking and reservation integration", () => {
   it("creates, updates, deactivates and safely archives independent extras", async () => {
     sessionState.value = createAdminSessionValue();
     const key = `custom-${testRunId.slice(0, 8)}`;
+    const unpricedKey = `unpriced-${testRunId.slice(0, 8)}`;
+    const unpricedResponse = await createExtra(new Request("http://localhost/api/admin/extras", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: unpricedKey, name: `Unpriced Extra ${testRunId}`, method: "PER_DESIGN", active: false }),
+    }));
+    expect(unpricedResponse.status).toBe(201);
+    const unpriced = (await unpricedResponse.json()).extra;
+    cleanupExtraIds.push(new mongoose.Types.ObjectId(unpriced._id));
+    expect(unpriced).toMatchObject({ active: false, key: unpricedKey });
+    expect(unpriced.unitPrice).toBeUndefined();
+    expect((await createExtra(new Request("http://localhost/api/admin/extras", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: `invalid-${testRunId.slice(0, 8)}`, name: `Invalid Active Extra ${testRunId}`, method: "PER_DESIGN" }),
+    }))).status).toBe(400);
+
+    const invalidImage = await createExtra(new Request("http://localhost/api/admin/extras", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        key: `badimage-${testRunId.slice(0, 8)}`,
+        name: `Invalid Image Extra ${testRunId}`,
+        unitPrice: 1,
+        method: "PER_NAIL",
+        images: [{ url: "/data/services_images/not-a-real-image.jpg", alt: "missing", isPrimary: true, displayOrder: 0 }],
+      }),
+    }));
+    expect(invalidImage.status).toBe(400);
+
     const createdResponse = await createExtra(new Request("http://localhost/api/admin/extras", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -772,6 +800,9 @@ describe("MongoDB booking and reservation integration", () => {
       const galleryIds = thirdService.images.filter((image: { isPrimary: boolean }) => !image.isPrimary).map((image: { id: string }) => image.id);
       expect(thirdService.images).toHaveLength(3);
       expect(thirdService.images.filter((image: { isPrimary: boolean }) => image.isPrimary)).toHaveLength(1);
+      const uploadCountAtLimit = cloudinaryRequest.mock.calls.length;
+      expect((await upload("fourth.jpg")).status).toBe(400);
+      expect(cloudinaryRequest).toHaveBeenCalledTimes(uploadCountAtLimit);
 
       const invalidOrder = await updateOrder({ action: "order", images: galleryIds.map((id: string) => ({ id, displayOrder: 1 })) });
       expect(invalidOrder.status).toBe(400);

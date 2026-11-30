@@ -42,7 +42,7 @@ export async function uploadServiceImageToCloudinary(file: FormDataEntryValue | 
   const cloud = process.env.CLOUDINARY_CLOUD_NAME!;
   const key = process.env.CLOUDINARY_API_KEY!;
   const secret = process.env.CLOUDINARY_API_SECRET!;
-  const folder = "SboshsNailStudio/Services";
+  const folder = "sbosh-beauty-studio/services";
   const publicId = `${folder}/${randomUUID()}`;
   const timestamp = Math.floor(Date.now() / 1000).toString();
   const body = new FormData();

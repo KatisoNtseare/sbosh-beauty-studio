@@ -37,6 +37,7 @@ describe("service classification and lifecycle", () => {
     const service = validateServiceFields({ name: "Gel Nails", extras: [{ key: "chrome" }] });
     expect(service).not.toHaveProperty("extras");
     expect(validateExtraFields({ key: "chrome", name: "Chrome", unitPrice: 20, method: "PER_NAIL" })).toMatchObject({ active: true, method: "PER_NAIL" });
+    expect(validateExtraFields({ key: "marble-effect", name: "Marble Effect", method: "PER_DESIGN", active: false })).toMatchObject({ active: false, unitPrice: undefined });
   });
   it("keeps booking service snapshots free of obsolete duration values", () => {
     const submitted = snapshotService({ _id: "service-1", name: "Overlay", category: "Nails", minimumPrice: 250, durationMinutes: 75, durationConfirmed: true, description: "Short" });

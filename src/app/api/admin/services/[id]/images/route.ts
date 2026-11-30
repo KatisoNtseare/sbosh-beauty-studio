@@ -31,10 +31,11 @@ export async function POST(request: Request, { params }: Context) {
     const service = await Service.findById(id);
     if (!service) return Response.json({ error: "Service not found." }, { status: 404 });
 
-    uploaded = await uploadServiceImageToCloudinary(form.get("file"));
     const current = normalizeServiceImages(service.toObject());
     const primary = current.find((image) => image.isPrimary)!;
     const gallery = current.filter((image) => !image.isPrimary);
+    if (gallery.length >= 2) return Response.json({ error: "A service can have one primary image and up to two gallery images. Remove a gallery image before adding another." }, { status: 400 });
+    uploaded = await uploadServiceImageToCloudinary(form.get("file"));
     const hasRealImage = !isDefaultServiceImage(primary);
     const newImage = {
       id: "",
